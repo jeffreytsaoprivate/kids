@@ -40,8 +40,12 @@ const MACRO = { protein: '#e8604c', fat: '#f2a33a', carbs: '#3d84c6' };
 // ---------- Carb guideline (chosen with the gear button; remembered in a cookie) ----------
 // Each option: carb limit (% of calories) and the paper it comes from. The "close" band runs to limit + 10.
 const GUIDELINES = {
-  '25': { pct: 25, ref: 'Okano et al. 2021', url: 'https://doi.org/10.1016/j.ymgme.2021.03.004' },
-  '30': { pct: 30, ref: 'Okano et al. 2019', url: 'https://doi.org/10.1016/j.ymgme.2019.06.004' },
+  // citations checked against PubMed (PMID 33741270 and 31255436)
+  '25': { pct: 25, ref: 'Okano et al. 2021', url: 'https://doi.org/10.1016/j.ymgme.2021.03.004',
+    cite: 'Okano Y, Okamoto M, Yazaki M, et al. Analysis of daily energy, protein, fat, and carbohydrate intake in citrin-deficient patients: Towards prevention of adult-onset type II citrullinemia. <i>Mol Genet Metab</i>. 2021;133(1):63–70.' },
+  '30': { pct: 30, ref: 'Okano et al. 2019', url: 'https://doi.org/10.1016/j.ymgme.2019.06.004',
+    cite: 'Okano Y, Ohura T, Sakamoto O, Inui A. Current treatment for citrin deficiency during NICCD and adaptation/compensation stages: Strategy to prevent CTLN2. <i>Mol Genet Metab</i>. 2019;127(3):175–183.',
+    note: 'Recommended carb range is 30–40%. ≤30% is set as green; 30–40% is set as yellow.' },
 };
 const DEFAULT_GUIDELINE = '25';
 const PREF_KEY = 'pfc_guideline';
@@ -903,7 +907,8 @@ $('guidelineOptions').innerHTML = Object.entries(GUIDELINES).map(([k, G]) => `
     <input type="radio" name="guideline" value="${k}"${k === guidelineKey ? ' checked' : ''}>
     <span class="check"></span>
     <span class="option-text"><b>${G.pct}% carbs or under${k === DEFAULT_GUIDELINE ? ' (default)' : ''}</b>
-      <a href="${G.url}" target="_blank" rel="noopener">${G.ref}</a></span>
+      <span class="cite">${G.cite} <a href="${G.url}" target="_blank" rel="noopener">doi:${G.url.replace('https://doi.org/', '')}</a></span>
+      ${G.note ? `<span class="opt-note">${G.note}</span>` : ''}</span>
   </label>`).join('');
 $('guidelineOptions').addEventListener('change', e => {
   if (e.target.name !== 'guideline') return;
