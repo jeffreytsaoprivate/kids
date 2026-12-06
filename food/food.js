@@ -37,9 +37,39 @@ const CATEGORY_COLORS = {
 };
 const MACRO = { protein: '#e8604c', fat: '#f2a33a', carbs: '#3d84c6' };
 
-// Paper the calculator's "Guideline" link points to (Okano et al., Mol Genet Metab 2019). Change it here only.
-const GUIDELINE_PAPER_URL = 'https://doi.org/10.1016/j.ymgme.2019.06.004';
-const CARB_GUIDELINE = 25;   // % of calories; "close" band runs to CARB_GUIDELINE + 10
+// ---------- Carb guideline (chosen with the gear button; remembered in a cookie) ----------
+// Each option: carb limit (% of calories) and the paper it comes from. The "close" band runs to limit + 10.
+const GUIDELINES = {
+  '25': { pct: 25, ref: 'Okano et al. 2021', url: 'https://doi.org/10.1016/j.ymgme.2021.03.004' },
+  '30': { pct: 30, ref: 'Okano et al. 2019', url: 'https://doi.org/10.1016/j.ymgme.2019.06.004' },
+};
+const DEFAULT_GUIDELINE = '25';
+const PREF_KEY = 'pfc_guideline';
+// Cookies don't stick in some places (pages opened as files, or inside app previews), so fall back to
+// localStorage, and if neither works just keep the choice for this visit. Never let storage break the page.
+function readPref() {
+  try { const m = document.cookie.match(new RegExp('(?:^|; )' + PREF_KEY + '=([^;]*)')); if (m && GUIDELINES[m[1]]) return m[1]; } catch (_) {}
+  try { const v = localStorage.getItem(PREF_KEY); if (GUIDELINES[v]) return v; } catch (_) {}
+  return DEFAULT_GUIDELINE;
+}
+function writePref(v) {
+  try { document.cookie = `${PREF_KEY}=${v}; max-age=${60 * 60 * 24 * 400}; path=/; SameSite=Lax`; } catch (_) {}
+  try { localStorage.setItem(PREF_KEY, v); } catch (_) {}
+}
+let guidelineKey = readPref();
+const guideline = () => GUIDELINES[guidelineKey];
+const CARB_GUIDELINE_OF = () => guideline().pct;
+const ZONE = { good: '#2f9e44', warn: '#d9a400', bad: '#d63a2a' };
+const ZONE_FILL = { good: '#e4f4e8', warn: '#fdf3cf', bad: '#fbe2df' };
+function carbZone(pct) { const g = CARB_GUIDELINE_OF(); return pct <= g ? 'good' : pct <= g + 10 ? 'warn' : 'bad'; }
+// green / yellow / red text for a carb share; used by the map, table and tooltips
+const colorScale = pct => ZONE[carbZone(pct)];
+function statusHtml(carbsPercent) {
+  const G = CARB_GUIDELINE_OF(), g = `≤${G}%`, z = carbZone(carbsPercent);
+  if (z === 'bad') return [z, `<b>Over guideline of ${g} carbs</b>`];
+  if (z === 'warn') return [z, `<b>Close to guideline of ${g} carbs</b><span class="sub">Within ${G}–${G + 10}% carbs</span>`];
+  return [z, `<b>Within guideline of ${g} carbs</b>`];
+}
 
 
 const $ = id => document.getElementById(id);
@@ -197,15 +227,9 @@ function updateCalc() {
 function renderStatus(carbsPercent, kcal) {
   const bar = $('statusBar'), text = $('statusText');
   bar.classList.remove('good', 'warn', 'bad');
-  const g = `≤${CARB_GUIDELINE}%`;
   if (kcal === 0) { bar.classList.add('good'); text.innerHTML = '<b>Enter amounts to check the guideline</b>'; return; }
-  if (carbsPercent > CARB_GUIDELINE + 10) {
-    bar.classList.add('bad'); text.innerHTML = `<b>Over guideline of ${g} carbs</b>`;
-  } else if (carbsPercent > CARB_GUIDELINE) {
-    bar.classList.add('warn'); text.innerHTML = `<b>Close to guideline of ${g} carbs</b><span class="sub">Within ${CARB_GUIDELINE}–${CARB_GUIDELINE + 10}% carbs</span>`;
-  } else {
-    bar.classList.add('good'); text.innerHTML = `<b>Within guideline of ${g} carbs</b>`;
-  }
+  const [z, html] = statusHtml(carbsPercent);
+  bar.classList.add(z); text.innerHTML = html;
 }
 function updateSaveState() { calc.save.disabled = calc.name.value.trim() === ''; }
 
@@ -258,7 +282,6 @@ calc.save.addEventListener('click', async () => {
 
 updateCalc();
 updateSaveState();
-$('guidelineLink').href = GUIDELINE_PAPER_URL;
 
 // =====================================================================
 // Food map  (ported from food.html; data now comes from Firebase)
@@ -269,14 +292,10 @@ let mapReady = false;
 let showPerServing = true, showNetCarbs = true, showShapeMap = 'triangle';
 let highlightFood = null, showCategory = 'Show all';
 let sortState = { col: 0, asc: true };
-const carb_hi_threshold = 40, carb_lo_threshold = 30.001;
 const lo_opacity = 0.05, mid_opacity = 0.2;
 const width = 700, height = 600;
 const R = 200 / Math.sqrt(6);
 const ax1 = 0, ay1 = 2 / Math.sqrt(6) * 100, ax2 = 1 / Math.sqrt(2) * 100, ay2 = -1 / Math.sqrt(6) * 100;
-const colorScale = d3.scaleThreshold()
-  .domain([0, carb_lo_threshold, carb_hi_threshold - 0.001, carb_hi_threshold, 100])
-  .range(['#2f9e44', '#2f9e44', '#d9a400', '#d63a2a', '#d63a2a']);
 
 function circCoords(cPct, pPct) {
   let ang = cPct === 0 ? 60 : Math.atan2(Math.sqrt(1 - (cPct / 100) ** 2), cPct / 100) * 180 / Math.PI;
@@ -395,21 +414,37 @@ function updateBubbleChart() {
   if (showShapeMap === 'triangle') boundary = [{ x: ax1, y: ay1 }, { x: ax2, y: ay2 }, { x: -ax2, y: ay2 }, { x: ax1, y: ay1 }];
   else if (showShapeMap === 'circle') boundary = d3.range(101).map(i => ({ x: R * Math.cos(i / 50 * Math.PI), y: R * Math.sin(i / 50 * Math.PI) }));
   else boundary = [{ x: ax2, y: ay1 }, { x: ax2, y: ay2 }, { x: -ax2, y: ay2 }, { x: -ax2, y: ay1 }, { x: ax2, y: ay1 }];
+  // points along the line where carbs are tc % of calories (from all-fat to all-protein)
+  const n = showShapeMap === 'circle' ? 50 : 1;
+  const contour = tc => d3.range(n + 1).map(i => {
+    const tp = (i / n) * (100 - tc), tf = (1 - i / n) * (100 - tc);
+    if (showShapeMap === 'triangle') return { x: (tp - tf) / Math.sqrt(2), y: (-tp - tf + 2 * tc) / Math.sqrt(6) };
+    if (showShapeMap === 'circle') { const [x, y] = circCoords(tc, tp); return { x, y }; }
+    return { x: (tc >= 100 ? 0 : (tp - tf) / Math.sqrt(2) * 100 / (100 - tc)), y: (-tp - tf + 2 * tc) / Math.sqrt(6) };
+  });
+  const sqContour = tc => [{ x: -ax2, y: (3 * tc - 100) / Math.sqrt(6) }, { x: ax2, y: (3 * tc - 100) / Math.sqrt(6) }];
+  const band = showShapeMap === 'square' ? sqContour : contour;
+  // shaded zones: green up to the guideline, yellow for the next 10 points, red above that
+  const G = CARB_GUIDELINE_OF();
+  [[0, G, 'good'], [G, G + 10, 'warn'], [G + 10, 100, 'bad']].forEach(([c1, c2, z]) => {
+    const poly = [...band(c1), ...band(c2).reverse()];
+    svg.append('path').datum([...poly, poly[0]]).attr('d', line).attr('fill', ZONE_FILL[z]).attr('stroke', 'none');
+  });
   svg.append('path').datum(boundary).attr('d', line).attr('stroke', '#d1d1d6').attr('stroke-width', 1.5).attr('fill', 'none');
 
-  // carb-share contour lines every 10%
-  const n = showShapeMap === 'circle' ? 50 : 1;
+  // faint lines every 10%, and solid lines at the zone edges
   for (let j = 1; j <= 9; j++) {
     const tc = j * 10;
-    const pts = d3.range(n + 1).map(i => {
-      const tp = (i / n) * (100 - tc), tf = (1 - i / n) * (100 - tc);
-      if (showShapeMap === 'triangle') return { x: (tp - tf) / Math.sqrt(2), y: (-tp - tf + 2 * tc) / Math.sqrt(6) };
-      if (showShapeMap === 'circle') { const [x, y] = circCoords(tc, tp); return { x, y }; }
-      return { x: (tp - tf) / Math.sqrt(2) * 100 / (100 - tc), y: (-tp - tf + 2 * tc) / Math.sqrt(6) };
-    });
-    svg.append('path').datum(pts).attr('d', line).attr('stroke', colorScale(tc)).attr('stroke-width', 1)
-      .attr('stroke-dasharray', '2,2').attr('fill', 'none').attr('opacity', .8);
+    if (tc === G || tc === G + 10) continue;
+    svg.append('path').datum(band(tc)).attr('d', line).attr('stroke', colorScale(tc)).attr('stroke-width', 0.8)
+      .attr('stroke-dasharray', '2,3').attr('fill', 'none').attr('opacity', .45);
   }
+  [[G, ZONE.good], [G + 10, ZONE.bad]].forEach(([tc, col]) => {
+    svg.append('path').datum(band(tc)).attr('d', line).attr('stroke', col).attr('stroke-width', 2).attr('fill', 'none').attr('opacity', .85);
+  });
+  $('mapLegend').innerHTML = `<span><i style="background:${ZONE_FILL.good};box-shadow:inset 0 0 0 1px ${ZONE.good}"></i>≤${G}% carbs</span>`
+    + `<span><i style="background:${ZONE_FILL.warn};box-shadow:inset 0 0 0 1px ${ZONE.warn}"></i>${G}–${G + 10}%</span>`
+    + `<span><i style="background:${ZONE_FILL.bad};box-shadow:inset 0 0 0 1px ${ZONE.bad}"></i>&gt;${G + 10}%</span>`;
 
   svg.selectAll('text.vertex').data([
     { x: ax1, y: ay1, t: showNetCarbs ? 'Net carbs' : 'Carbs', a: 'middle', dx: '0', dy: '-0.8em' },
@@ -528,6 +563,7 @@ function showHelpInfo(event) {
     + '<li>Each circle is a food, with its position indicating the PFC proportions, and its size indicating caloric density</li>'
     + '<li>Foods closer to the top have more carbohydrates, so large circles on the top are not favorable</li>'
     + '<li>"Net carbs" are calculated by subtracting dietary fibers from carbs, as fibers are not digested</li>'
+    + `<li>The background shows your carb guideline (gear button): green up to ${CARB_GUIDELINE_OF()}% carbs, yellow for the next 10 points, red above that</li>`
     + '<li>USDA foods are from FoodData Central; foods you save from the Calculator or Scan tabs are tagged in the table</li></ul>')
     .style('display', 'block').style('opacity', 1);
   placeTooltip(event);
@@ -788,7 +824,8 @@ function renderProduct(code, pr) {
     <div class="result-chart">
       <canvas id="scanDonut" class="donut"></canvas>
       <div class="legend" id="scanLegend" style="flex:1"></div>
-    </div>`}
+    </div>
+    <div class="status-bar scan-status" id="scanStatus"><div class="dot"></div><div class="status-text" id="scanStatusText"></div></div>`}
     <div class="result-actions">
       <select id="scanCategory" aria-label="Category">${CATEGORIES.map(c => `<option${c === category ? ' selected' : ''}>${c}</option>`).join('')}</select>
       <button class="btn primary" id="scanSave" type="button"${missing ? ' disabled' : ''}>Save to food list</button>
@@ -800,6 +837,8 @@ function renderProduct(code, pr) {
     drawDonut($('scanDonut'), [m.proteinPercent, m.fatPercent, m.carbsPercent], [MACRO.protein, MACRO.fat, MACRO.carbs], 'CARBS', 150);
     $('scanLegend').innerHTML = [['protein', 'Protein', m.proteinPercent], ['fat', 'Fat', m.fatPercent], ['carbs', 'Carbs', m.carbsPercent]]
       .map(([k, l, v]) => `<div class="legend-item"><span class="swatch ${k}"></span><span class="legend-label">${l}</span><span class="legend-value">${v.toFixed(1)}%</span></div>`).join('');
+    lastProduct.carbsPercent = m.carbsPercent;
+    renderScanStatus();
   }
   $('scanCategory').addEventListener('change', e => lastProduct.category = e.target.value);
   $('scanToCalc').addEventListener('click', () => sendToCalculator(lastProduct));
@@ -819,6 +858,12 @@ function renderProduct(code, pr) {
     finally { btn.disabled = false; }
   });
 }
+function renderScanStatus() {
+  const box = $('scanStatus');
+  if (!box || !lastProduct || lastProduct.carbsPercent == null) return;
+  const [z, html] = statusHtml(lastProduct.carbsPercent);
+  box.classList.remove('good', 'warn', 'bad'); box.classList.add(z); $('scanStatusText').innerHTML = html;
+}
 function sendToCalculator(P) {
   calc.name.value = P.name;
   calc.category.value = P.category;
@@ -830,6 +875,38 @@ function sendToCalculator(P) {
   updateCalc(); updateSaveState();
   showTab('calc', true);
 }
+
+// =====================================================================
+// Settings (gear button)
+// =====================================================================
+function applyGuideline() {
+  const G = guideline();
+  $('guidelineLink').href = G.url;
+  $('guidelineLink').title = G.ref;
+  $('guidelineText').textContent = `is to limit carb % to ${G.pct}% or under.`;
+  updateCalc();
+  if (mapReady) updateGraphics();
+  renderScanStatus();
+}
+$('guidelineOptions').innerHTML = Object.entries(GUIDELINES).map(([k, G]) => `
+  <label class="option">
+    <input type="radio" name="guideline" value="${k}"${k === guidelineKey ? ' checked' : ''}>
+    <span class="check"></span>
+    <span class="option-text"><b>${G.pct}% carbs or under${k === DEFAULT_GUIDELINE ? ' (default)' : ''}</b>
+      <a href="${G.url}" target="_blank" rel="noopener">${G.ref}</a></span>
+  </label>`).join('');
+$('guidelineOptions').addEventListener('change', e => {
+  if (e.target.name !== 'guideline') return;
+  guidelineKey = e.target.value; writePref(guidelineKey); applyGuideline();
+});
+const sheet = $('settingsSheet');
+const openSettings = () => { hideTooltip(); sheet.classList.remove('hidden'); $('settingsDone').focus(); };
+const closeSettings = () => { sheet.classList.add('hidden'); $('settingsBtn').focus(); };
+$('settingsBtn').addEventListener('click', openSettings);
+$('settingsDone').addEventListener('click', closeSettings);
+sheet.addEventListener('click', e => { if (e.target === sheet) closeSettings(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.classList.contains('hidden')) closeSettings(); });
+applyGuideline();
 
 // ---------- start ----------
 showTab(tabFromUrl());
