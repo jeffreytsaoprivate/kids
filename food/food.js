@@ -498,7 +498,13 @@ function cellVals(d) {
 function updateTable() {
   const container = $('table-container');
   if (!foods.length) { container.innerHTML = '<div class="empty">No foods in Firebase yet — run save-foods-to-firebase.js or save one from the Calculator.</div>'; return; }
-  const cols = ['Food', 'Protein (g)', 'Fat (g)', 'Carbs (g)', 'Carbs (%)'].map(c => showNetCarbs ? c.replace('Carbs', 'Net carbs') : c);
+  // On phones: short two-line headers and 1 decimal, so all five columns fit the screen without scrolling sideways
+  const narrow = window.matchMedia('(max-width: 600px)').matches;
+  const carbWord = showNetCarbs ? 'Net carbs' : 'Carbs';
+  const cols = narrow
+    ? ['Food', 'Protein<small>g</small>', 'Fat<small>g</small>', `${showNetCarbs ? 'Net carb' : 'Carbs'}<small>g</small>`, `${showNetCarbs ? 'Net carb' : 'Carbs'}<small>%</small>`]
+    : ['Food', 'Protein (g)', 'Fat (g)', `${carbWord} (g)`, `${carbWord} (%)`];
+  const dp = narrow ? 1 : 2;
   const filter = $('filterName').value.trim().toLowerCase();
   let rows = foods.filter(d => d.opacity !== lo_opacity && (!filter || d.name.toLowerCase().includes(filter)));
   rows.sort((a, b) => {
@@ -511,7 +517,7 @@ function updateTable() {
     const v = cellVals(d);
     const tag = d.source && d.source !== 'USDA FoodData Central' ? `<span class="src-tag">${d.source === 'Open Food Facts' ? 'scanned' : esc(d.source)}</span>` : '';
     const cls = d.opacity === mid_opacity ? 'dim' : (d.name === highlightFood ? 'sel' : '');
-    return `<tr class="${cls}" data-name="${esc(d.name)}"><td>${esc(d.name)}${tag}</td><td>${v[1].toFixed(2)}</td><td>${v[2].toFixed(2)}</td><td>${v[3].toFixed(2)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
+    return `<tr class="${cls}" data-name="${esc(d.name)}"><td>${esc(d.name)}${tag}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('');
   container.innerHTML = `<table class="nutrienttable"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>` +
     (rows.length ? '' : '<div class="empty">No foods match.</div>');
@@ -564,7 +570,7 @@ document.addEventListener('pointerdown', e => {
 let resizeTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { updateCalc(); if (mapReady && !$('tab-map').classList.contains('hidden')) updateBubbleChart(); }, 150);
+  resizeTimer = setTimeout(() => { updateCalc(); if (mapReady && !$('tab-map').classList.contains('hidden')) { updateBubbleChart(); updateTable(); } }, 150);
 });
 function pickFood(event, d) {
   showTooltip(event, d);
