@@ -426,22 +426,32 @@ function updateBubbleChart() {
   const band = showShapeMap === 'square' ? sqContour : contour;
   // shaded zones: green up to the guideline, yellow for the next 10 points, red above that
   const G = CARB_GUIDELINE_OF();
-  [[0, G, 'good'], [G, G + 10, 'warn'], [G + 10, 100, 'bad']].forEach(([c1, c2, z]) => {
-    const poly = [...band(c1), ...band(c2).reverse()];
-    svg.append('path').datum([...poly, poly[0]]).attr('d', line).attr('fill', ZONE_FILL[z]).attr('stroke', 'none');
-  });
+  if (showShapeMap === 'circle') {
+    // Circle: paint red over the whole circle, then yellow and green over the parts below each carb line.
+    // "Below carb line c" = the curved line itself plus the circle's edge underneath it, so zones reach the edge.
+    const below = c => {
+      const a = Math.asin(Math.min(c, 100) / 100), sweep = Math.PI + 2 * a;
+      const arc = d3.range(61).map(i => { const t = a - sweep * i / 60; return { x: R * Math.cos(t), y: R * Math.sin(t) }; });
+      return [...contour(c), ...arc];
+    };
+    [[boundary, 'bad'], [below(G + 10), 'warn'], [below(G), 'good']].forEach(([poly, z]) => {
+      svg.append('path').datum([...poly, poly[0]]).attr('d', line).attr('fill', ZONE_FILL[z]).attr('stroke', 'none');
+    });
+  } else {
+    [[0, G, 'good'], [G, G + 10, 'warn'], [G + 10, 100, 'bad']].forEach(([c1, c2, z]) => {
+      const poly = [...band(c1), ...band(c2).reverse()];
+      svg.append('path').datum([...poly, poly[0]]).attr('d', line).attr('fill', ZONE_FILL[z]).attr('stroke', 'none');
+    });
+  }
   svg.append('path').datum(boundary).attr('d', line).attr('stroke', '#d1d1d6').attr('stroke-width', 1.5).attr('fill', 'none');
 
-  // faint lines every 10%, and solid lines at the zone edges
+  // faint lines every 10% inside the zones (none on the zone edges: the shading shows those)
   for (let j = 1; j <= 9; j++) {
     const tc = j * 10;
     if (tc === G || tc === G + 10) continue;
     svg.append('path').datum(band(tc)).attr('d', line).attr('stroke', colorScale(tc)).attr('stroke-width', 0.8)
       .attr('stroke-dasharray', '2,3').attr('fill', 'none').attr('opacity', .45);
   }
-  [[G, ZONE.good], [G + 10, ZONE.bad]].forEach(([tc, col]) => {
-    svg.append('path').datum(band(tc)).attr('d', line).attr('stroke', col).attr('stroke-width', 2).attr('fill', 'none').attr('opacity', .85);
-  });
   $('mapLegend').innerHTML = `<span><i style="background:${ZONE_FILL.good};box-shadow:inset 0 0 0 1px ${ZONE.good}"></i>≤${G}% carbs</span>`
     + `<span><i style="background:${ZONE_FILL.warn};box-shadow:inset 0 0 0 1px ${ZONE.warn}"></i>${G}–${G + 10}%</span>`
     + `<span><i style="background:${ZONE_FILL.bad};box-shadow:inset 0 0 0 1px ${ZONE.bad}"></i>&gt;${G + 10}%</span>`;
