@@ -162,6 +162,8 @@ input[type=number] { -moz-appearance: textfield; }
 .status-bar .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .status-text { font-size: 14px; line-height: 1.4; color: var(--ink-2); }
 .status-text b { display: block; font-size: 15px; color: var(--ink); }
+.status-text .sub { display: block; font-size: 12.5px; color: var(--muted); margin-top: 1px; }
+.footnote a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .status-bar.good { background: var(--accent-tint); }
 .status-bar.good .dot { background: var(--accent); }
 .status-bar.warn { background: var(--warn-tint); }
@@ -303,9 +305,15 @@ input[type=number] { -moz-appearance: textfield; }
   .serving-line input { width: 110px; }
   .rows { padding: 2px 14px; }
   .amount input { width: 112px; font-size: 20px; }
-  .chart-section { padding: 18px 14px 4px; flex-direction: column; align-items: stretch; }
-  .chart-section .donut { margin: 0 auto; }
-  .status-bar { margin: 14px; }
+  /* pie chart with the legend and button beside it, to keep the page short */
+  .chart-section { padding: 14px 14px 2px; gap: 14px; }
+  .legend-col { gap: 10px; }
+  .legend { gap: 6px; }
+  .legend-item { font-size: 14px; gap: 8px; }
+  .kcal { font-size: 12px; }
+  .legend-col .btn { min-height: 38px; padding: 8px 10px; font-size: 14px; }
+  .row { padding: 7px 0; }
+  .status-bar { margin: 12px 14px; padding: 10px 12px; }
   .calc-toast { margin: 0 14px 14px; }
   .footnote { padding: 12px 14px 14px; }
 
@@ -429,12 +437,12 @@ input[type=number] { -moz-appearance: textfield; }
 
         <div class="status-bar good" id="statusBar">
           <div class="dot"></div>
-          <div class="status-text" id="statusText"><b>—</b>Enter values to check the carb guideline.</div>
+          <div class="status-text" id="statusText"><b>Enter amounts to check the guideline</b></div>
         </div>
 
         <div class="toast calc-toast hidden" id="calcToast"></div>
 
-        <div class="footnote">Guideline check compares the carb share of total calories against a 25% reference line. Saving stores the food in Firebase so it shows up on the Food map; per-serving entries are converted to per 100 g when a serving weight is given.</div>
+        <div class="footnote"><a id="guidelineLink" href="https://doi.org/10.1016/j.ymgme.2019.06.004" target="_blank" rel="noopener">Guideline</a> is to limit carb % to 25% or under.</div>
       </div>
     </div>
   </section>
