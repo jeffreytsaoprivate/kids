@@ -4,13 +4,13 @@
 // external module scripts. Requires d3 to be loaded first.
 (function () {
 'use strict';
-
+ 
 // If anything goes wrong, show the real error on the page instead of a blank screen / generic "Script error".
 window.addEventListener('error', e => {
   const box = document.getElementById('loadError');
   if (box) { box.textContent = 'Something went wrong: ' + (e.message || 'unknown error') + (e.lineno ? ` (line ${e.lineno})` : ''); box.classList.remove('hidden'); }
 });
-
+ 
 // =====================================================================
 // Firebase — same project/collection layout as ../lib/firebase.js
 // (docs live at artifacts/<appId>/public/data/<collection>).
@@ -27,7 +27,7 @@ const FIREBASE_CONFIG = {
 };
 const COLLECTION_NAME = "foods";
 const FB_VERSION = "10.14.1";
-
+ 
 const CATEGORIES = ['Beverages', 'Carbs and flours', 'Condiments', 'Dairy food and eggs', 'Fruits', 'Meats', 'Nuts and beans', 'Oils and butters', 'Seafood', 'Vegetables'];
 const CATEGORY_COLORS = {
   'Beverages': ['#4c8df6', '#fff'], 'Carbs and flours': ['#d9b26a', '#000'], 'Condiments': ['#8e8e93', '#fff'],
@@ -36,11 +36,11 @@ const CATEGORY_COLORS = {
   'Vegetables': ['#34c759', '#000'],
 };
 const MACRO = { protein: '#e8604c', fat: '#f2a33a', carbs: '#3d84c6' };
-
+ 
 const $ = id => document.getElementById(id);
 const num = v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
+ 
 // ---------- Firebase store ----------
 const store = { ready: null, db: null, col: null, fs: null };
 store.ready = (async () => {
@@ -78,12 +78,12 @@ async function saveFood(food) {
   return ref.id;
 }
 function onFoodsChanged() { if (mapReady) { updateOpacity(); updateGraphics(); renderCategoryButtons(); } }
-
+ 
 function toast(el, msg, isErr = false, ms = 5000) {
   el.textContent = msg; el.className = el.className.replace(/\b(hidden|err)\b/g, '').trim() + (isErr ? ' err' : '');
   clearTimeout(el._t); if (ms) el._t = setTimeout(() => el.classList.add('hidden'), ms);
 }
-
+ 
 // ---------- Shared donut ----------
 function drawDonut(canvas, data, colors, centerLabel, size = 176) {
   const ctx = canvas.getContext('2d');
@@ -123,7 +123,7 @@ function macroSplit(p, f, c, fbr, net) {
   const pct = v => kcal === 0 ? 0 : v / kcal * 100;
   return { proteinPercent: pct(p * 4), fatPercent: pct(f * 9), carbsPercent: pct(ec * 4), kcal };
 }
-
+ 
 // =====================================================================
 // Tabs
 // =====================================================================
@@ -167,7 +167,7 @@ TABS.forEach(t => $('tabbtn-' + t).addEventListener('click', () => {
 // Back/Forward, or editing the #tab in the address bar
 window.addEventListener('popstate', () => showTab(tabFromUrl()));
 window.addEventListener('hashchange', () => showTab(tabFromUrl()));
-
+ 
 // =====================================================================
 // Calculator
 // =====================================================================
@@ -178,7 +178,7 @@ const calc = {
 };
 let isNetCarbs = false;
 CATEGORIES.forEach(c => calc.category.add(new Option(c, c)));
-
+ 
 function updateCalc() {
   const m = macroSplit(num(calc.protein.value), num(calc.fat.value), num(calc.carbs.value), num(calc.fiber.value), isNetCarbs);
   drawDonut($('piechart'), [m.proteinPercent, m.fatPercent, m.carbsPercent], [MACRO.protein, MACRO.fat, MACRO.carbs], isNetCarbs ? 'NET CARBS' : 'CARBS');
@@ -207,7 +207,7 @@ function renderStatus(carbsPercent, kcal) {
   text.innerHTML = `<b>${headline}</b>${detail}`;
 }
 function updateSaveState() { calc.save.disabled = calc.name.value.trim() === ''; }
-
+ 
 [calc.fat, calc.carbs, calc.fiber, calc.protein].forEach(inp => {
   // select the whole value on tap, so typing replaces the 0 instead of appending to it (iPhone-friendly)
   inp.addEventListener('focus', () => setTimeout(() => { try { inp.select(); } catch (_) {} }, 0));
@@ -222,7 +222,7 @@ $('toggleButton').addEventListener('click', function () {
   this.textContent = isNetCarbs ? 'Show total carbs' : 'Show net carbs';
   updateCalc();
 });
-
+ 
 calc.save.addEventListener('click', async () => {
   const name = calc.name.value.trim();
   if (!name) return;
@@ -254,10 +254,10 @@ calc.save.addEventListener('click', async () => {
 });
 // typing in the calculator by hand clears scan provenance
 [calc.name].forEach(i => i.addEventListener('input', () => { calc.source = null; calc.barcode = null; }));
-
+ 
 updateCalc();
 updateSaveState();
-
+ 
 // =====================================================================
 // Food map  (ported from food.html; data now comes from Firebase)
 // =====================================================================
@@ -275,7 +275,7 @@ const ax1 = 0, ay1 = 2 / Math.sqrt(6) * 100, ax2 = 1 / Math.sqrt(2) * 100, ay2 =
 const colorScale = d3.scaleThreshold()
   .domain([0, carb_lo_threshold, carb_hi_threshold - 0.001, carb_hi_threshold, 100])
   .range(['#2f9e44', '#2f9e44', '#d9a400', '#d63a2a', '#d63a2a']);
-
+ 
 function circCoords(cPct, pPct) {
   let ang = cPct === 0 ? 60 : Math.atan2(Math.sqrt(1 - (cPct / 100) ** 2), cPct / 100) * 180 / Math.PI;
   ang = cPct === 100 ? 0 : ang * (2 * (pPct / (100 - cPct)) - 1);
@@ -329,7 +329,7 @@ async function ensureMap(force = false) {
   updateGraphics();
 }
 $('reloadFoods').addEventListener('click', () => { highlightFood = null; ensureMap(true); });
-
+ 
 const svg = d3.select('#chart').append('svg').attr('viewBox', `0 0 ${width} ${height}`);
 function setLabels() {
   $('toggle_shapemap').textContent = { triangle: 'Triangle map', circle: 'Circle map', square: 'Square map' }[showShapeMap];
@@ -342,7 +342,7 @@ $('toggle_shapemap').addEventListener('click', () => {
 $('toggle_perserving').addEventListener('click', () => { showPerServing = !showPerServing; setLabels(); updateGraphics(); });
 $('toggle_netcarbs').addEventListener('click', () => { showNetCarbs = !showNetCarbs; setLabels(); updateGraphics(); });
 setLabels();
-
+ 
 function renderCategoryButtons() {
   const box = $('category-container');
   const counts = d3.rollup(foods, v => v.length, d => d.category);
@@ -375,9 +375,9 @@ function pos(d) {
   return [d['sqr_x' + k], d['sqr_y' + k]];
 }
 function sizeOf(d) { return showNetCarbs ? (showPerServing ? d.size_serving_net : d.size_net) : (showPerServing ? d.size_serving : d.size); }
-
+ 
 function updateGraphics() { updateBubbleChart(); updateTable(); }
-
+ 
 function updateBubbleChart() {
   const xDom = showShapeMap === 'circle' ? [-R * Math.sin(Math.PI / 3), R * Math.sin(Math.PI / 3)] : [-ax2, ax2];
   const yDom = showShapeMap === 'circle' ? [-R, R] : [ay2, ay1];
@@ -388,13 +388,13 @@ function updateBubbleChart() {
   const radiusScale = d3.scaleSqrt().domain([0, d3.max(foods, sizeOf) || 1]).range([2 * Math.min(shrink, 1.6), 20]);
   const line = d3.line().x(d => xScale(d.x)).y(d => yScale(d.y));
   svg.selectAll('*').remove();
-
+ 
   let boundary;
   if (showShapeMap === 'triangle') boundary = [{ x: ax1, y: ay1 }, { x: ax2, y: ay2 }, { x: -ax2, y: ay2 }, { x: ax1, y: ay1 }];
   else if (showShapeMap === 'circle') boundary = d3.range(101).map(i => ({ x: R * Math.cos(i / 50 * Math.PI), y: R * Math.sin(i / 50 * Math.PI) }));
   else boundary = [{ x: ax2, y: ay1 }, { x: ax2, y: ay2 }, { x: -ax2, y: ay2 }, { x: -ax2, y: ay1 }, { x: ax2, y: ay1 }];
   svg.append('path').datum(boundary).attr('d', line).attr('stroke', '#d1d1d6').attr('stroke-width', 1.5).attr('fill', 'none');
-
+ 
   // carb-share contour lines every 10%
   const n = showShapeMap === 'circle' ? 50 : 1;
   for (let j = 1; j <= 9; j++) {
@@ -408,7 +408,7 @@ function updateBubbleChart() {
     svg.append('path').datum(pts).attr('d', line).attr('stroke', colorScale(tc)).attr('stroke-width', 1)
       .attr('stroke-dasharray', '2,2').attr('fill', 'none').attr('opacity', .8);
   }
-
+ 
   svg.selectAll('text.vertex').data([
     { x: ax1, y: ay1, t: showNetCarbs ? 'Net carbs' : 'Carbs', a: 'middle', dx: '0', dy: '-0.8em' },
     { x: ax2, y: ay2, t: 'Protein', a: shrink > 1.3 ? 'end' : 'start', dx: shrink > 1.3 ? '0' : '0.5em', dy: '1.5em' },
@@ -417,7 +417,7 @@ function updateBubbleChart() {
     .attr('x', d => xScale(d.x)).attr('y', d => yScale(d.y)).attr('dx', d => d.dx).attr('dy', d => d.dy)
     .attr('text-anchor', d => d.a).attr('fill', '#3a3a3c')
     .style('font', `600 ${Math.round(14 * shrink)}px Inter, sans-serif`).text(d => d.t);
-
+ 
   // draw faded first so highlighted bubbles sit on top
   const ordered = [...foods].sort((a, b) => a.opacity - b.opacity || sizeOf(b) - sizeOf(a));
   svg.selectAll('circle.food').data(ordered).enter().append('circle').attr('class', 'food')
@@ -429,12 +429,12 @@ function updateBubbleChart() {
     .on('mouseover mousemove', (e, d) => { if (d.opacity === 1) showTooltip(e, d); })
     .on('mouseout', hideTooltip)
     .on('click', (e, d) => { e.stopPropagation(); if (d.opacity >= mid_opacity) pickFood(e, d); });
-
+ 
   svg.on('click', () => { highlightFood = null; hideTooltip(); updateOpacity(); updateGraphics(); });
   const visible = foods.filter(d => d.opacity !== lo_opacity).length;
   $('mapCount').textContent = `${visible} of ${foods.length} foods`;
 }
-
+ 
 function cellVals(d) {
   return [
     d.name,
@@ -477,7 +477,7 @@ function updateTable() {
 }
 $('filterName').addEventListener('input', () => mapReady && updateTable());
 $('filterNameCancel').addEventListener('click', () => { $('filterName').value = ''; mapReady && updateTable(); });
-
+ 
 const tooltip = d3.select('#tooltip');
 function placeTooltip(event) {
   const tt = $('tooltip'), w = tt.offsetWidth, vw = document.documentElement.clientWidth;
@@ -534,14 +534,14 @@ $('mapInfo').addEventListener('mouseenter', showHelpInfo);
 $('mapInfo').addEventListener('click', showHelpInfo);
 document.querySelector('.map-hint').addEventListener('click', showHelpInfo);
 $('mapInfo').addEventListener('mouseleave', hideTooltip);
-
+ 
 // =====================================================================
 // Scan  (camera barcode → Open Food Facts)
 // =====================================================================
 const video = $('video');
 let camStream = null, scanLoop = null, zxingControls = null, lastProduct = null, lookingUp = false;
 const BARCODE_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
-
+ 
 async function getDetector() {
   if ('BarcodeDetector' in window) {
     try {
@@ -614,7 +614,7 @@ async function tuneCamera(track) {
   if (caps.zoom && caps.zoom.max >= 1.5) adv.zoom = Math.min(2, caps.zoom.max);
   if (Object.keys(adv).length) { try { await track.applyConstraints({ advanced: [adv] }); } catch (_) {} }
 }
-
+ 
 // The part of the video frame that is inside the on-screen box (accounts for the preview being cropped to fit).
 function reticleRegion() {
   const vw = video.videoWidth, vh = video.videoHeight, box = $('viewfinder').getBoundingClientRect();
@@ -628,7 +628,7 @@ function reticleRegion() {
   x = Math.max(0, x); y = Math.max(0, y); w = Math.min(vw - x, w); h = Math.min(vh - y, h);
   return { x, y, w, h };
 }
-
+ 
 // Live scanning loop: grab a frame ~8 times a second, crop to the box, and decode it.
 // Every third try uses the whole frame in case the barcode isn't in the box.
 // A code is accepted once it has been read twice in a row, which filters out misreads from blurry frames.
@@ -670,7 +670,7 @@ function scanLive(reader) {
   };
   tick();
 }
-
+ 
 function stopCamera() {
   clearTimeout(scanLoop); scanLoop = null;
   if (zxingControls) { try { zxingControls.reset(); } catch (_) {} zxingControls = null; }
@@ -709,7 +709,7 @@ $('photoInput').addEventListener('change', async e => {
 });
 $('lookupBtn').addEventListener('click', () => lookup($('manualCode').value));
 $('manualCode').addEventListener('keydown', e => { if (e.key === 'Enter') lookup($('manualCode').value); });
-
+ 
 function guessCategory(tags = []) {
   const t = tags.join(' ');
   const rules = [
@@ -727,7 +727,7 @@ function guessCategory(tags = []) {
   for (const [re, cat] of rules) if (re.test(t)) return cat;
   return 'Carbs and flours';
 }
-
+ 
 async function lookup(raw) {
   const code = String(raw || '').replace(/\D/g, '');
   const t = $('scanToast');
@@ -750,7 +750,7 @@ async function lookup(raw) {
     $('resultBody').innerHTML = `<div class="empty">Lookup failed: ${esc(err.message)}</div>`;
   } finally { lookingUp = false; }
 }
-
+ 
 function renderProduct(code, pr) {
   const n = pr.nutriments || {};
   const g = k => (n[k] === undefined || n[k] === '' ? null : num(n[k]));
@@ -828,8 +828,9 @@ function sendToCalculator(P) {
   updateCalc(); updateSaveState();
   showTab('calc', true);
 }
-
+ 
 // ---------- start ----------
 showTab(tabFromUrl());
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
 })();
+ 
