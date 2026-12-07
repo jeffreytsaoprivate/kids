@@ -1,0 +1,11 @@
+{
+  "name": "pfc-food-updater",
+  "private": true,
+  "description": "Downloads fastfoodnutrition.org menus into foods.js (offline app) and, with --firebase, into Firestore.",
+  "scripts": {
+    "update": "node update-foods.mjs",
+    "update:firebase": "node update-foods.mjs --firebase food.js",
+    "update:off": "node update-foods.mjs --off --no-fastfood"
+  },
+  "dependencies": { "firebase": "^10.14.1" }
+}
