@@ -1063,7 +1063,8 @@ async function fetchJsonRetry(source, url) {
 
 async function searchUSDA(q) {
   // dataType is a list: each name encoded on its own, joined by plain commas (an encoded comma gives HTTP 400)
-  const types = ['Foundation', 'SR Legacy', 'Survey (FNDDS)'].map(encodeURIComponent).join(',');
+  // (no "Survey (FNDDS)": USDA's server sometimes rejects the brackets with HTTP 400)
+  const types = ['Foundation', 'SR Legacy'].map(encodeURIComponent).join(',');
   const base = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${FDC_API_KEY}&query=${encodeURIComponent(q)}&pageSize=15`;
   let j;
   try { j = await fetchJsonRetry('USDA', `${base}&dataType=${types}`); }
@@ -1084,11 +1085,12 @@ async function searchUSDA(q) {
 // which often answers 503 when busy. Try the newer one first, then the older one.
 async function searchOFF(q) {
   const fields = 'code,product_name,brands,nutriments,serving_quantity';
-  const urls = [
-    `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=15&fields=${fields}`,
-    `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=15`,
-    `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=15&fields=${fields}`,
-  ];
+  // search.openfoodfacts.org works from web pages (https://…) but refuses pages opened as a file (file://).
+  // The category search below works from files too, but only finds foods whose category matches the words (e.g. "broccoli").
+  const isFile = location.protocol === 'file:';
+  const text = `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=15&fields=${fields}`;
+  const cat = `https://world.openfoodfacts.org/api/v2/search?categories_tags_en=${encodeURIComponent(q)}&page_size=15&sort_by=unique_scans_n&fields=${fields}`;
+  const urls = isFile ? [cat, text] : [text, cat];
   let j = null, lastErr = null;
   for (const u of urls) {
     // one try each (no retry): if a service refuses, the next one is asked straight away
@@ -1098,7 +1100,7 @@ async function searchOFF(q) {
   const list = j.hits || j.products || [];
   return list.filter(p => p && p.product_name && p.code).map(p => {
     const m = p.nutriments || {}, g = k => (m[k] == null || m[k] === '' ? null : +m[k]);
-    const brand = (Array.isArray(p.brands) ? p.brands[0] || '' : (p.brands || '').split(',')[0]).trim();
+    const brand = (Array.isArray(p.brands) ? p.brands[0] || '' : (p.brands || '').split(',')[0]).replace(/^[a-z]{2}:/, '').trim();
     return { id: 'off' + p.code, name: p.product_name + (brand ? ` (${brand})` : ''), source: 'Open Food Facts', tag: 'Open Food Facts',
       url: `https://world.openfoodfacts.org/product/${encodeURIComponent(p.code)}`, code: p.code, sq: +p.serving_quantity > 0 ? +p.serving_quantity : null,
       per100: { p: g('proteins_100g'), f: g('fat_100g'), c: g('carbohydrates_100g'), fbr: g('fiber_100g') ?? 0 } };
@@ -1173,6 +1175,8 @@ function debugText() {
     e.snippet ? `  Answer starts: ${e.snippet.replace(/\s+/g, ' ')}` : '',
   ].filter(Boolean).join('\n'));
   const notes = [
+    ...(location.protocol === 'file:' ? ['This page is open as a file (file://). Open Food Facts\' text search refuses files; open the page from a web address',
+      '(for example your GitHub Pages copy) for the full search. From a file only its category search works.', ''] : []),
     'Notes: "TypeError ... Load failed / Failed to fetch" means the browser could not reach the site at all:',
     'no internet, a content blocker or Private Relay/VPN, or the page is open inside an app preview that blocks network requests.',
     'Try opening the page in Safari itself. HTTP 429 = too many searches; HTTP 5xx = the service is busy or down.',
