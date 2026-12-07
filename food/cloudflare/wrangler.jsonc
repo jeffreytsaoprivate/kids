@@ -1,0 +1,7 @@
+{
+  // Cloudflare settings for the PFC food data. "name" becomes the address: https://<name>.<your-subdomain>.workers.dev
+  "name": "pfc-foods",
+  "compatibility_date": "2025-11-01",
+  // static files only: no Worker code runs, so requests are free and unlimited
+  "assets": { "directory": "./public", "not_found_handling": "none" }
+}

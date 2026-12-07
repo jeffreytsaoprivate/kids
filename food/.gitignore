@@ -1,4 +1,7 @@
 fastfood-state.json
 off-pool.json
+usda-cache/
+cloudflare/public/
+cloudflare/.wrangler/
 node_modules/
 *.tmp

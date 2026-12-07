@@ -27,6 +27,12 @@ const FIREBASE_CONFIG = {
 };
 const COLLECTION_NAME = "foods";
 const FB_VERSION = "10.14.1";
+// =====================================================================
+// Food data on Cloudflare (uploaded by: node update-foods.mjs --all --cloudflare).
+// Paste your Cloudflare address here, e.g. "https://pfc-foods.yourname.workers.dev".
+// Empty: the page loads the whole foods.js (next to this page) instead, which is slower.
+// =====================================================================
+const FOOD_API_URL = "";
 
 const CATEGORIES = ['Beverages', 'Carbs and flours', 'Condiments', 'Dairy food and eggs', 'Fruits', 'Meats', 'Mixed dishes', 'Nuts and beans', 'Oils and butters', 'Seafood', 'Sweets', 'Vegetables'];
 const CATEGORY_COLORS = {
@@ -105,6 +111,116 @@ async function loadFoods() {
   const snap = await store.fs.getDocs(store.col);
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 }
+// ---------- Food data on Cloudflare (see FOOD_API_URL) ----------
+// Small files instead of the whole foods.js: a manifest (kept in this browser for 6 hours, so usually no request at all),
+// then one small "search piece" per search word, a restaurant's menu when it is picked, the full USDA list only in "All USDA" mode.
+// Files under v/<version>/ never change, so the browser keeps them; typing more letters of the same word needs no new request.
+const foodApi = (() => {
+  const base = String(FOOD_API_URL || '').trim().replace(/\/+$/, '');
+  const MKEY = 'pfc_food_api_manifest', FRESH_MS = 6 * 3600e3;
+  // words too common to look up by (same list as update-foods.mjs)
+  const STOP = new Set(['and', 'with', 'without', 'or', 'of', 'in', 'the', 'to', 'from', 'for', 'made', 'added', 'not', 'no', 'oz', 'fl', 'ns', 'nfs']);
+  const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  let manifest = null, mPromise = null, lastCheck = 0;
+  const files = new Map(), searches = new Map();
+  function saved() {
+    try { const x = JSON.parse(localStorage.getItem(MKEY) || 'null'); return x && x.base === base && x.m && x.m.path ? x : null; } catch (_) { return null; }
+  }
+  async function fetchManifest() {
+    lastCheck = Date.now();
+    const t0 = performance.now();
+    const res = await fetch(base + '/manifest.json', { cache: 'no-cache' });
+    dbg({ source: 'Food data', note: `manifest.json → HTTP ${res.status} (${Math.round(performance.now() - t0)} ms)` });
+    if (!res.ok) throw new Error(`Food data: HTTP ${res.status} for manifest.json`);
+    const m = await res.json();
+    manifest = m;
+    try { localStorage.setItem(MKEY, JSON.stringify({ base, at: Date.now(), m })); } catch (_) {}
+    return m;
+  }
+  function getManifest() {
+    if (manifest) return Promise.resolve(manifest);
+    if (!mPromise) {
+      const s = saved();
+      if (s) {
+        manifest = s.m; mPromise = Promise.resolve(manifest);
+        if (Date.now() - s.at > FRESH_MS) fetchManifest().catch(err => dbg({ source: 'Food data', error: err.message }));   // refresh quietly
+      } else {
+        mPromise = fetchManifest();
+        mPromise.catch(() => { mPromise = null; });
+      }
+    }
+    return mPromise;
+  }
+  // a file of the current data version; null if it doesn't exist (e.g. no food has a word starting that way)
+  async function get(rel) {
+    const m = await getManifest();
+    const url = base + '/' + m.path + rel;
+    if (!files.has(url)) {
+      const p = (async () => {
+        const t0 = performance.now();
+        const res = await fetch(url);
+        dbg({ source: 'Food data', note: `${rel} → HTTP ${res.status} (${Math.round(performance.now() - t0)} ms)` });
+        if (res.status === 404) {
+          // maybe the data was updated since this browser saved the manifest: check once a minute at most
+          if (Date.now() - lastCheck > 60000) { const fresh = await fetchManifest(); if (fresh.version !== m.version) return get(rel); }
+          return null;
+        }
+        if (!res.ok) throw new Error(`Food data: HTTP ${res.status} for ${rel}`);
+        return res.json();
+      })();
+      files.set(url, p);
+      p.catch(() => files.delete(url));
+    }
+    return files.get(url);
+  }
+  // which search pieces hold every food with a word starting with tok
+  function keysFor(tok, m) {
+    const sp = m.split || {};
+    let k = tok.slice(0, 2);
+    while (sp[k] != null && tok.length > k.length) k = tok.slice(0, k.length + 1);
+    if (sp[k] == null) return [k];
+    // the word typed so far ends where the pieces split: take this piece and its biggest longer pieces
+    const out = [k];
+    for (const ch of sp[k]) { if (out.length >= 4) break; out.push(k + ch); }
+    return out;
+  }
+  async function search(q) {
+    const words = norm(q).split(/[^a-z0-9]+/).filter(Boolean);
+    const key = words.join(' ');
+    if (!searches.has(key)) {
+      const p = (async () => {
+        const m = await getManifest();
+        const toks = words.filter(t => t.length >= 2 && !STOP.has(t));
+        if (!toks.length) return [];
+        const big = m.big || {}, cost = keys => keys.reduce((s, k) => s + (big[k] || 1000), 0);
+        const pick = toks.map(t => ({ t, keys: keysFor(t, m) })).sort((a, b) => cost(a.keys) - cost(b.keys) || b.t.length - a.t.length)[0];
+        const parts = await Promise.all(pick.keys.map(k => get(`s/${k}.json`)));
+        const names = new Map((m.restaurants || []).map(r => [r.id, r.name]));
+        const seen = new Set(), out = [];
+        for (const r of parts.flat()) {
+          if (!r) continue;
+          const id = r.t + ':' + (r.id || r.u || r.r + ':' + r.n);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const rn = r.t === 'f' ? names.get(r.r) || r.r : '';
+          const hay = norm(r.t === 'f' ? rn + ' ' + r.n : r.n + ' ' + (r.b || ''));
+          if (words.every(w => hay.includes(w))) out.push(rn ? { ...r, rn } : r);
+        }
+        return out;
+      })();
+      searches.set(key, p);
+      p.catch(() => searches.delete(key));
+      if (searches.size > 200) searches.delete(searches.keys().next().value);
+    }
+    return searches.get(key);
+  }
+  return {
+    on: !!base, base, manifest: getManifest, get, search,
+    async restaurants() { return (await getManifest()).restaurants || []; },
+    async menu(id) { return (await get(`ff/${encodeURIComponent(id)}.json`)) || []; },
+    async usda() { return (await get('usda.json')) || []; },
+  };
+})();
 // ---------- Fast food source (online: Firebase collection filled by update-foods.mjs) ----------
 // One document per restaurant ({name, items:[{n,k,s,w,p,f,c,fb,cal,u}]}) plus an "_index" document listing them.
 const FASTFOOD_COLLECTION = 'fastfood';
@@ -112,11 +228,13 @@ const fastFoodSource = {
   _all: null,
   ref(id) { return store.fs.doc(store.db, 'artifacts', FIREBASE_CONFIG.appId, 'public', 'data', FASTFOOD_COLLECTION, id); },
   async list() {
+    if (foodApi.on) return foodApi.restaurants();
     await store.ready;
     const s = await store.fs.getDoc(this.ref('_index'));
     return s.exists() ? (s.data().restaurants || []) : [];
   },
   async items(id) {
+    if (foodApi.on) return foodApi.menu(id);
     await store.ready;
     const s = await store.fs.getDoc(this.ref(id));
     return s.exists() ? (s.data().items || []) : [];
@@ -335,6 +453,7 @@ let foodList = (() => { try { return localStorage.getItem(FOODLIST_KEY) === 'all
 let usdaFoods = null;
 function loadUSDA() {
   if (window.USDA_FOODS) return Promise.resolve(window.USDA_FOODS);
+  if (foodApi.on) return foodApi.usda();
   return loadFoodsJs().then(() => window.USDA_FOODS || []);
 }
 // online version: foods.js (USDA list, Open Food Facts products) sits next to this page and is loaded when first needed
@@ -608,6 +727,15 @@ function cellVals(d) {
     showNetCarbs ? d.c_netpercent : d.c_percent,
   ];
 }
+// Cloudflare search results for the table's search text (null while they load; the table redraws when they arrive)
+let apiSearch = { q: null, rows: null };
+function apiRowsFor(q) {
+  if (apiSearch.q === q) return apiSearch.rows;
+  apiSearch = { q, rows: null };
+  foodApi.search(q).then(rows => { if (apiSearch.q === q) { apiSearch.rows = rows; if (mapReady) updateTable(); } },
+    err => { dbg({ source: 'Food data', error: err.message }); if (apiSearch.q === q) apiSearch.rows = []; });
+  return null;
+}
 function updateTable() {
   const container = $('table-container');
   if (!foods.length) { container.innerHTML = '<div class="empty">No foods in Firebase yet — run save-foods-to-firebase.js or save one from the Calculator.</div>'; return; }
@@ -627,8 +755,21 @@ function updateTable() {
     return sortState.asc ? cmp : -cmp;
   });
   // "Common foods" mode: a search also shows matches from the full USDA list (loaded the first time it's needed)
+  // with Cloudflare (FOOD_API_URL): one lookup finds USDA, Open Food Facts and restaurant foods
+  const apiRows = foodApi.on && filter.length >= 3 ? apiRowsFor(filter) : null;
+  const usdaOf = r => onlineFood({ id: 'usda:' + r.id, name: r.n, source: 'USDA FoodData Central', category: r.k,
+    url: `https://fdc.nal.usda.gov/food-search?query=${encodeURIComponent(r.n)}`, sq: r.w || null, portion: r.w ? r.s : '100 g',
+    per100: { p: r.p, f: r.f, c: r.c, fbr: Math.min(r.fb || 0, r.c) } });
+  const offOf = r => onlineFood({ id: 'off:' + r.id, name: r.n + (r.b ? ` (${r.b})` : ''), source: 'Open Food Facts', category: r.k, code: r.id,
+    url: `https://world.openfoodfacts.org/product/${encodeURIComponent(r.id)}`, sq: r.w || null,
+    per100: { p: r.p, f: r.f, c: r.c, fbr: r.fb || 0 } });
   let usdaRows = [];
-  if (foodList === 'common' && filter.length >= 2) {
+  if (foodApi.on) {
+    if (foodList === 'common' && apiRows) {
+      const have = new Set(rows.map(d => d.name.toLowerCase()));
+      usdaRows = apiRows.filter(r => r.t === 'u' && !have.has(r.n.toLowerCase())).slice(0, 80).map(usdaOf);
+    }
+  } else if (foodList === 'common' && filter.length >= 2) {
     if (usdaFoods) {
       const words = filter.split(/\s+/).filter(Boolean), have = new Set(rows.map(d => d.name.toLowerCase()));
       usdaRows = usdaFoods.filter(d => words.every(w => d.name.toLowerCase().includes(w)) && !have.has(d.name.toLowerCase()))
@@ -639,13 +780,12 @@ function updateTable() {
   }
   // packaged foods from Open Food Facts (window.OFF_FOODS in foods.js, made by update-foods.mjs --off)
   let offRows = [];
-  if (filter.length >= 2) {
+  if (foodApi.on) {
+    if (apiRows) offRows = apiRows.filter(r => r.t === 'o').slice(0, 80).map(offOf);
+  } else if (filter.length >= 2) {
     if (offFoods) {
       const words = filter.split(/\s+/).filter(Boolean);
-      offRows = offFoods.filter(r => words.every(w => r.hay.includes(w))).slice(0, 80).map(r => onlineFood({
-        id: 'off:' + r.id, name: r.n + (r.b ? ` (${r.b})` : ''), source: 'Open Food Facts', category: r.k, code: r.id,
-        url: `https://world.openfoodfacts.org/product/${encodeURIComponent(r.id)}`, sq: r.w || null,
-        per100: { p: r.p, f: r.f, c: r.c, fbr: r.fb || 0 } }));
+      offRows = offFoods.filter(r => words.every(w => r.hay.includes(w))).slice(0, 80).map(offOf);
     } else ensureOFF().then(() => { if (mapReady && offFoods.length) updateTable(); }, err => console.warn(err));
   }
   renderOnline(qRaw, rows.length + usdaRows.length + offRows.length);   // offers / starts the online search, shows its status below the table
@@ -1179,6 +1319,14 @@ async function searchUSDAList(q) {
 }
 // all restaurant menus (downloaded by update-foods.mjs), matched on every word of the search
 async function searchFastFood(q) {
+  if (foodApi.on) {
+    return (await foodApi.search(q)).filter(it => it.t === 'f').slice(0, 80).map(it => {
+      const w = +it.w > 0 ? +it.w : null, k = w ? 100 / w : 1;
+      return { id: `ff:${it.r}:${it.u || it.n}`, name: it.n, source: it.rn, tag: it.rn, url: `https://fastfoodnutrition.org${it.u || ''}`,
+        sq: w, servingOnly: !w, portion: it.s,
+        per100: { p: num(it.p) * k, f: num(it.f) * k, c: num(it.c) * k, fbr: Math.min(num(it.fb), num(it.c)) * k } };
+    });
+  }
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const out = [];
   for (const r of await fastFoodSource.all()) {
@@ -1258,9 +1406,9 @@ function debugText() {
 function renderOnline(q, matches) {
   const box = $('onlineResults');
   if (!box) return;
-  clearTimeout(online.timer);
-  if (q.length < 3) { online.query = ''; online.status = 'idle'; box.innerHTML = ''; return; }
+  if (q.length < 3) { clearTimeout(online.timer); online.query = ''; online.status = 'idle'; box.innerHTML = ''; return; }
   if (q !== online.query) {
+    clearTimeout(online.timer);                          // (a redraw with the same text keeps the search that is about to start)
     if (online.cancelCtl) online.cancelCtl.abort();      // the text changed: stop any search still running
     online.query = q; online.status = 'idle'; online.groups = []; online.seq++;
     online.timer = setTimeout(() => runOnlineSearch(q), 250);   // restaurant menus are local data: always look
