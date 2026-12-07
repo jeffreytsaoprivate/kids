@@ -1,4 +1,4 @@
-// food.js — app logic for food.html (Calculator, Food map, Scan tabs).
+// foods_config.js — app logic for food.html (Calculator, Food map, Scan tabs).
 // Loaded by food.html as a classic deferred script (not type=module) so the page
 // still works when opened straight from disk (file://), where browsers block
 // external module scripts. Requires d3 to be loaded first.

@@ -787,7 +787,7 @@ async function readFoodsJs(file) {
 const CF_SHARD_MAX = 1500;           // a search piece with more foods than this is split by one more letter
 const CF_KEEP_VERSIONS = 2;          // keep the previous version too, so pages that are open during an update keep working
 const normText = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-// words too common to search by (the app picks another word of the search for the lookup; must match food.js)
+// words too common to search by (the app picks another word of the search for the lookup; must match foods_config.js)
 const CF_STOP = new Set(['and', 'with', 'without', 'or', 'of', 'in', 'the', 'to', 'from', 'for', 'made', 'added', 'not', 'no', 'oz', 'fl', 'ns', 'nfs']);
 const tokensOf = s => normText(s).split(/[^a-z0-9]+/).filter(t => t.length >= 2 && !CF_STOP.has(t));
 const CF_HEADERS = `# Made by update-foods.mjs. Lets the PFC app (any web address, also a file opened from disk) read these files.

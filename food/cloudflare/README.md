@@ -11,7 +11,7 @@ It is a static-files-only Worker: no code runs on Cloudflare, so requests are fr
 5. `npm run publish` (uploads the current foods.js). The first upload asks you to pick a workers.dev subdomain if you don't have one.
    At the end wrangler prints the address, e.g. `https://pfc-foods.<your-subdomain>.workers.dev`.
 6. Open `<address>/manifest.json` in a browser to check it works.
-7. Paste the address into `FOOD_API_URL` near the top of `food.js`, and commit food.js.
+7. Paste the address into `FOOD_API_URL` near the top of `foods_config.js`, and commit foods_config.js.
 
 ## Every quarter
 `npm run quarterly` (USDA + Open Food Facts + restaurant menus, then upload). Then commit foods.js too, for the offline app.

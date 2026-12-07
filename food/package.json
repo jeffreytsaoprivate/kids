@@ -8,7 +8,7 @@
     "update": "node update-foods.mjs",
     "update:usda": "node update-foods.mjs --usda --no-fastfood",
     "update:off": "node update-foods.mjs --off --no-fastfood",
-    "update:firebase": "node update-foods.mjs --firebase food.js"
+    "update:firebase": "node update-foods.mjs --firebase foods_config.js"
   },
   "dependencies": { "firebase": "^10.14.1" },
   "devDependencies": { "wrangler": "^4.0.0" }
