@@ -28,12 +28,13 @@ const FIREBASE_CONFIG = {
 const COLLECTION_NAME = "foods";
 const FB_VERSION = "10.14.1";
 
-const CATEGORIES = ['Beverages', 'Carbs and flours', 'Condiments', 'Dairy food and eggs', 'Fruits', 'Meats', 'Nuts and beans', 'Oils and butters', 'Seafood', 'Vegetables'];
+const CATEGORIES = ['Beverages', 'Carbs and flours', 'Condiments', 'Dairy food and eggs', 'Fruits', 'Meats', 'Mixed dishes', 'Nuts and beans', 'Oils and butters', 'Seafood', 'Sweets', 'Vegetables'];
 const CATEGORY_COLORS = {
   'Beverages': ['#4c8df6', '#fff'], 'Carbs and flours': ['#d9b26a', '#000'], 'Condiments': ['#8e8e93', '#fff'],
   'Dairy food and eggs': ['#a9bccb', '#000'], 'Fruits': ['#ff9f0a', '#fff'], 'Meats': ['#e5484d', '#fff'],
   'Nuts and beans': ['#a2673f', '#fff'], 'Oils and butters': ['#f5cc2a', '#000'], 'Seafood': ['#f28b82', '#000'],
   'Vegetables': ['#34c759', '#000'],
+  'Mixed dishes': ['#139e9e', '#fff'], 'Sweets': ['#ff6fae', '#000'],
   'Fast food': ['#7c5cd6', '#fff'], 'Search results': ['#1c1c1e', '#fff'],
 };
 const MACRO = { protein: '#e8604c', fat: '#f2a33a', carbs: '#3d84c6' };
@@ -326,7 +327,34 @@ let restaurants = [];        // [{id, name, count}]
 const ffCache = {};
 const RESTAURANT_KEY = 'pfc_restaurant';
 let restaurantId = (() => { try { return localStorage.getItem(RESTAURANT_KEY); } catch (_) { return null; } })();
-function setFoods() { foods = baseFoods.concat(extraFoods, showCategory === 'Fast food' ? ffFoods : []); }
+// ---------- Full USDA list (about 8,300 foods; window.USDA_FOODS in foods.js) ----------
+// Settings > Food list: "common" shows the built-in list only, "all" adds the full USDA list to the map and table.
+// Either way the table's search looks through the full list.
+const FOODLIST_KEY = 'pfc_foodlist';
+let foodList = (() => { try { return localStorage.getItem(FOODLIST_KEY) === 'all' ? 'all' : 'common'; } catch (_) { return 'common'; } })();
+let usdaFoods = null, usdaLoading = null;
+function loadUSDA() {
+  if (window.USDA_FOODS) return Promise.resolve(window.USDA_FOODS);
+  if (!usdaLoading) usdaLoading = new Promise((resolve, reject) => {      // online version: foods.js sits next to this page
+    const sc = document.createElement('script');
+    sc.src = 'foods.js';
+    sc.onload = () => resolve(window.USDA_FOODS || []);
+    sc.onerror = () => { usdaLoading = null; reject(new Error('foods.js (full USDA list) could not be loaded')); };
+    document.head.appendChild(sc);
+  });
+  return usdaLoading;
+}
+async function ensureUSDA() {
+  if (!usdaFoods) {
+    const raw = await loadUSDA();
+    usdaFoods = raw.map(r => enrich({ name: r.n, category: r.k, portion: r.w ? r.s : '100 g', pw: r.w || null, p: r.p, f: r.f, c: r.c,
+      fbr: r.fb || 0, g: 0, servingOnly: false, source: 'USDA FoodData Central', usdaId: r.id }));
+  }
+  return usdaFoods;
+}
+function setFoods() {
+  foods = baseFoods.concat(foodList === 'all' && usdaFoods ? usdaFoods : [], extraFoods, showCategory === 'Fast food' ? ffFoods : []);
+}
 let foodsLoaded = null;
 let mapReady = false;
 let showPerServing = true, showNetCarbs = true, showShapeMap = 'triangle';
@@ -384,6 +412,7 @@ async function ensureMap(force = false) {
     $('table-container').innerHTML = `<div class="empty">Couldn’t load foods: ${esc(err.message)}</div>`;
     return;
   }
+  if (foodList === 'all') { try { await ensureUSDA(); setFoods(); } catch (e) { console.warn(e); } }
   try { restaurants = (await fastFoodSource.list()).slice().sort((a, b) => a.name.localeCompare(b.name)); } catch (e) { restaurants = []; console.warn(e); }
   mapReady = true;
   if (showCategory === 'Fast food') { await selectCategory('Fast food'); return; }
@@ -431,7 +460,7 @@ async function selectCategory(cat) {
 function renderCategoryButtons(loading = false) {
   const box = $('category-container');
   const counts = d3.rollup(foods, v => v.length, d => d.category);
-  const cats = CATEGORIES.slice();
+  const cats = CATEGORIES.filter(c => counts.get(c) || c === showCategory);
   if (restaurants.length) cats.push('Fast food');
   if (extraFoods.length) cats.push('Search results');
   const ffTotal = d3.sum(restaurants, r => r.count || 0);
@@ -440,7 +469,7 @@ function renderCategoryButtons(loading = false) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'category-button' + (cat === showCategory ? ' checked' : '');
     b.dataset.cat = cat;
-    const n = cat === 'Show all' ? baseFoods.length + extraFoods.length : cat === 'Fast food' ? ffTotal : (counts.get(cat) || 0);
+    const n = cat === 'Show all' ? foods.length - (showCategory === 'Fast food' ? ffFoods.length : 0) : cat === 'Fast food' ? ffTotal : (counts.get(cat) || 0);
     b.innerHTML = `<span class="cat-dot" style="background:${bg}"></span><span class="cat-name">${esc(cat)}</span><span class="n">${n}</span>`;
     b.addEventListener('click', () => selectCategory(showCategory === cat ? 'Show all' : cat));
     box.appendChild(b);
@@ -586,7 +615,18 @@ function updateTable() {
     const cmp = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
     return sortState.asc ? cmp : -cmp;
   });
-  renderOnline(qRaw, rows.length);        // offers / starts the online search, shows its status below the table
+  // "Common foods" mode: a search also shows matches from the full USDA list (loaded the first time it's needed)
+  let usdaRows = [];
+  if (foodList === 'common' && filter.length >= 2) {
+    if (usdaFoods) {
+      const words = filter.split(/\s+/).filter(Boolean), have = new Set(rows.map(d => d.name.toLowerCase()));
+      usdaRows = usdaFoods.filter(d => words.every(w => d.name.toLowerCase().includes(w)) && !have.has(d.name.toLowerCase()))
+        .slice(0, 80).map(d => onlineFood({ id: 'usda:' + d.usdaId, name: d.name, source: 'USDA FoodData Central', category: d.category,
+          url: `https://fdc.nal.usda.gov/food-search?query=${encodeURIComponent(d.name)}`, sq: d.pwKnown ? d.pw : null, portion: d.portion,
+          per100: { p: d.p, f: d.f, c: d.c, fbr: d.fbr } }));
+    } else ensureUSDA().then(() => { if (mapReady) updateTable(); }, err => console.warn(err));
+  }
+  renderOnline(qRaw, rows.length + usdaRows.length);   // offers / starts the online search, shows its status below the table
   const sortRows = list => list.sort((a, b) => {
     const va = cellVals(a)[sortState.col], vb = cellVals(b)[sortState.col];
     const cmp = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
@@ -598,6 +638,10 @@ function updateTable() {
   // a result already put on the map is listed once, as an online row
   if (onRows.length) { const ids = new Set(onRows.map(d => d.result.id)); rows = rows.filter(d => !d.resultId || !ids.has(d.resultId)); }
   const head = cols.map((c, i) => `<th data-col="${i}">${c}<span class="arrow">${sortState.col === i ? (sortState.asc ? '▲' : '▼') : ''}</span></th>`).join('');
+  // long lists: draw the first rows only (drawing thousands of rows is slow on phones); searching narrows the list
+  const ROW_CAP = 400, total = rows.length;
+  if (rows.length > ROW_CAP) rows = rows.slice(0, ROW_CAP);
+  const capRow = total > ROW_CAP ? `<tr class="online-sep"><td colspan="5">Showing ${ROW_CAP} of ${total.toLocaleString()} foods. Search or pick a category to see the rest.</td></tr>` : '';
   const body = rows.map(d => {
     const v = cellVals(d);
     const tag = d.source && d.source !== 'USDA FoodData Central' ? `<span class="src-tag">${d.source === 'Open Food Facts' ? 'scanned' : esc(d.source)}</span>` : '';
@@ -605,7 +649,17 @@ function updateTable() {
     return `<tr class="${cls}" data-name="${esc(d.name)}"><td>${esc(d.name)}${tag}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('');
   const pin = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11A6.5 6.5 0 0 1 18.5 10c0 4.9-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
-  const onBody = onRows.length ? `<tr class="online-sep"><td colspan="5">Online results</td></tr>` + onRows.map(d => {
+  const extraRow = d => {
+    const v = cellVals(d), x = d.result;
+    const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
+    const on = extraFoods.some(e => e.resultId === x.id);
+    return `<tr class="online-row"><td><span class="o-name">${esc(d.name)}</span>
+      <span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
+      <button class="map-btn${on ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${on ? 'On map' : 'Map'}</button></td>
+      <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
+  };
+  const usdaBody = usdaRows.length ? `<tr class="online-sep"><td colspan="5">More from the USDA food list</td></tr>` + sortRows(usdaRows).map(extraRow).join('') : '';
+  const onBody = onRows.length ? `<tr class="online-sep"><td colspan="5">From restaurant menus</td></tr>` + onRows.map(d => {
     const v = cellVals(d), x = d.result;
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
     return `<tr class="online-row"><td><span class="o-name">${esc(d.name)}</span>
@@ -613,8 +667,8 @@ function updateTable() {
       <button class="map-btn${extraFoods.some(e => e.resultId === x.id) ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${extraFoods.some(e => e.resultId === x.id) ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('') : '';
-  container.innerHTML = `<table class="nutrienttable"><thead><tr>${head}</tr></thead><tbody>${body}${onBody}</tbody></table>` +
-    (rows.length || onRows.length ? '' : `<div class="empty">No foods match${filter.length >= 3 ? ' in this list' : ''}.</div>`);
+  container.innerHTML = `<table class="nutrienttable"><thead><tr>${head}</tr></thead><tbody>${body}${capRow}${usdaBody}${onBody}</tbody></table>` +
+    (rows.length || onRows.length || usdaRows.length ? '' : `<div class="empty">No foods match${filter.length >= 3 ? ' in this list' : ''}.</div>`);
   container.querySelectorAll('.map-btn').forEach(b => b.addEventListener('click', e => {
     e.stopPropagation();
     const d = onlineFoodCache.get(b.dataset.oid); if (d) addResultToMap(d.result);
@@ -684,7 +738,7 @@ function showHelpInfo(event) {
     + `<li>The background shows your carb guideline (gear button): green up to ${CARB_GUIDELINE_OF()}% carbs, yellow for the next 10 points, red above that</li>`
     + '<li>USDA foods are from FoodData Central; foods you save from the Calculator or Scan tabs are tagged in the table</li>'
     + '<li>Fast food menus are from fastfoodnutrition.org; pick a restaurant under Fast food</li>'
-    + '<li>Can’t find a food? Type its name in the table’s search box to look it up online (Open Food Facts and all restaurant menus)</li></ul>')
+    + '<li>Can’t find a food? Type its name in the table’s search box: it also looks through the full USDA list and all restaurant menus</li></ul>')
     .style('display', 'block').style('opacity', 1);
   placeTooltip(event);
 }
@@ -1085,6 +1139,20 @@ async function searchOFF(q) {
       per100: { p: g('proteins_100g'), f: g('fat_100g'), c: g('carbohydrates_100g'), fbr: g('fiber_100g') ?? 0 } };
   });
 }
+// the full USDA list (only needed when it isn't already shown in the table)
+async function searchUSDAList(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const out = [];
+  for (const d of await ensureUSDA()) {
+    const n = d.name.toLowerCase();
+    if (!words.every(w => n.includes(w))) continue;
+    out.push({ id: 'usda:' + d.usdaId, name: d.name, source: 'USDA FoodData Central', tag: 'USDA', category: d.category,
+      url: `https://fdc.nal.usda.gov/food-search?query=${encodeURIComponent(d.name)}`, sq: d.pwKnown ? d.pw : null, portion: d.portion,
+      per100: { p: d.p, f: d.f, c: d.c, fbr: d.fbr } });
+    if (out.length >= 40) break;
+  }
+  return out;
+}
 // all restaurant menus (downloaded by update-foods.mjs), matched on every word of the search
 async function searchFastFood(q) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -1116,8 +1184,9 @@ async function runOnlineSearch(q) {
   online.cancelCtl = typeof AbortController === 'function' ? new AbortController() : null;
   online.cancel = online.cancelCtl ? online.cancelCtl.signal : null;
   online.query = q; online.status = 'loading'; online.groups = []; drawOnline();
-  const sources = [['Fast food menus', searchFastFood], ['Open Food Facts', searchOFF]];
-  if (!restaurants.length) sources.shift();
+  // Open Food Facts isn't searched online any more (Jeff, Dec 7): its foods come in foods.js instead
+  const sources = [['Fast food menus', searchFastFood]];
+  if (!restaurants.length) { online.status = 'done'; online.groups = []; if (mapReady) updateTable(); return; }
   dbg({ source: 'Search', note: `“${q}” — sources: ${sources.map(s => s[0]).join(', ')}` });
   const settled = await Promise.allSettled(sources.map(([title, fn]) => {
     const t0 = performance.now();
@@ -1133,7 +1202,7 @@ async function runOnlineSearch(q) {
   });
   // if Open Food Facts is down but something else worked, leave it out quietly (details stay in the debug panel)
   const someResults = online.groups.some(g => g.items && g.items.length);
-  online.allFailed = !online.groups.some(g => !g.error && g.title !== 'Fast food menus');   // the online service (Open Food Facts) failed
+  online.allFailed = online.groups.some(g => g.title === 'Open Food Facts' && g.error) && !online.groups.some(g => g.items && g.items.length);   // the online service (Open Food Facts) failed
   online.groups = online.groups.filter(g => !(g.error && g.quiet && someResults));
   if (mapReady) updateTable(); else drawOnline();
 }
@@ -1170,7 +1239,7 @@ function renderOnline(q, matches) {
   if (q !== online.query) {
     if (online.cancelCtl) online.cancelCtl.abort();      // the text changed: stop any search still running
     online.query = q; online.status = 'idle'; online.groups = []; online.seq++;
-    if (!matches) online.timer = setTimeout(() => runOnlineSearch(q), 700);
+    online.timer = setTimeout(() => runOnlineSearch(q), 250);   // restaurant menus are local data: always look
   }
   drawOnline();
 }
@@ -1178,21 +1247,12 @@ function drawOnline() {
   const box = $('onlineResults');
   const q = online.query;
   if (!q) { box.innerHTML = ''; return; }
-  if (online.status === 'idle') {
-    box.innerHTML = `<button class="btn online-go" type="button" id="onlineGo">
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg>
-      Search online for “${esc(q)}”</button>`;
-    $('onlineGo').addEventListener('click', () => runOnlineSearch(q));
-    return;
-  }
-  if (online.status === 'loading') { box.innerHTML = `<div class="online-head">Searching online for “${esc(q)}”…</div>`; return; }
+  if (online.status === 'idle') { box.innerHTML = ''; return; }
+  if (online.status === 'loading') { box.innerHTML = ''; return; }
   // results themselves are rows in the table above; here only problems, "nothing found", and the debug panel
   const found = online.groups.reduce((n, g) => n + (g.items ? g.items.length : 0), 0);
   const groups = online.groups.filter(g => g.error).map(g => `<div class="online-note">${esc(g.error)}</div>`).join('') +
-    (found ? `<div class="online-note">${found} online result${found === 1 ? '' : 's'} added to the table above. Tap Map to show one on the map.` +
-      (online.groups.some(g => g.title === 'Open Food Facts' && g.items && g.items.length)
-        ? ' Contains data from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a>, available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">Open Database License</a>.' : '') + '</div>'
-           : '<div class="online-note">No online matches.</div>');
+    (found ? '' : '<div class="online-note">No matches in the restaurant menus.</div>');
   const debug = `<details class="online-debug"${online.allFailed ? ' open' : ''}><summary>Debug info (tap to show)</summary>
     <pre id="debugText">${esc(debugText())}</pre><button class="btn sm" type="button" id="debugCopy">Copy</button></details>`;
   box.innerHTML = `${groups}${debug}`;
@@ -1206,7 +1266,7 @@ function drawOnline() {
 const onlineFoodCache = new Map();
 function onlineFood(x) {
   if (!onlineFoodCache.has(x.id)) {
-    x.srcLabel = x.source === 'Open Food Facts' ? 'Open Food Facts' : `Fast food · ${x.source}`;
+    x.srcLabel = x.source === 'USDA FoodData Central' ? `USDA · ${x.category}` : x.source === 'Open Food Facts' ? 'Open Food Facts' : `Fast food · ${x.source}`;
     onlineFoodCache.set(x.id, enrich({ name: x.name, category: 'Search results', portion: x.portion || (x.sq ? '1 serving' : '100 g'), pw: x.sq,
       p: x.per100.p, f: x.per100.f, c: x.per100.c, fbr: Math.min(x.per100.fbr || 0, x.per100.c), g: 0, servingOnly: !!x.servingOnly, result: x }));
   }
@@ -1215,7 +1275,7 @@ function onlineFood(x) {
 function addResultToMap(x) {
   let d = extraFoods.find(e => e.resultId === x.id);
   if (!d) {
-    d = enrich({ name: x.name, category: 'Search results', portion: x.portion || (x.sq ? '1 serving' : '100 g'), pw: x.sq,
+    d = enrich({ name: x.name, category: x.category || 'Search results', portion: x.portion || (x.sq ? '1 serving' : '100 g'), pw: x.sq,
       p: x.per100.p, f: x.per100.f, c: x.per100.c, fbr: Math.min(x.per100.fbr || 0, x.per100.c), g: 0,
       servingOnly: !!x.servingOnly, source: x.source, resultId: x.id });
     extraFoods.push(d);
@@ -1245,6 +1305,25 @@ $('guidelineOptions').innerHTML = Object.entries(GUIDELINES).map(([k, G]) => `
       <span class="cite">${G.cite} <a href="${G.url}" target="_blank" rel="noopener">doi:${G.url.replace('https://doi.org/', '')}</a></span>
       ${G.note ? `<span class="opt-note">${G.note}</span>` : ''}</span>
   </label>`).join('');
+const FOOD_LISTS = {
+  common: { title: 'Common foods', sub: () => `${(window.FOOD_DATA || []).length || baseFoods.length || 283} everyday foods. The table’s search still finds the full USDA list.` },
+  all: { title: 'All USDA foods', sub: () => `About ${((window.USDA_FOODS || []).length || 8300).toLocaleString()} more foods from the USDA database, sorted into the same categories. The map gets busier and a bit slower on phones.` },
+};
+$('foodListOptions').innerHTML = Object.entries(FOOD_LISTS).map(([k, L]) => `
+  <label class="option">
+    <input type="radio" name="foodlist" value="${k}"${k === foodList ? ' checked' : ''}>
+    <span class="check"></span>
+    <span class="option-text"><b>${L.title}${k === 'common' ? ' (default)' : ''}</b><span class="cite">${L.sub()}</span></span>
+  </label>`).join('');
+$('foodListOptions').addEventListener('change', async e => {
+  if (e.target.name !== 'foodlist') return;
+  foodList = e.target.value;
+  try { localStorage.setItem(FOODLIST_KEY, foodList); } catch (_) {}
+  if (foodList === 'all') { try { await ensureUSDA(); } catch (err) { alertLoadError(err); foodList = 'common'; document.querySelector('input[name="foodlist"][value="common"]').checked = true; } }
+  online.query = ''; setFoods();
+  if (mapReady) { highlightFood = null; renderCategoryButtons(); updateOpacity(); updateGraphics(); }
+});
+function alertLoadError(err) { const el = $('loadError'); if (el) { el.textContent = err.message; el.classList.remove('hidden'); } console.error(err); }
 $('guidelineOptions').addEventListener('change', e => {
   if (e.target.name !== 'guideline') return;
   guidelineKey = e.target.value; writePref(guidelineKey); applyGuideline();
