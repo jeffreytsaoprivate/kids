@@ -240,6 +240,10 @@ input[type=number] { -moz-appearance: textfield; }
 .online-group .o-btns { display: flex; gap: 6px; flex: none; }
 .btn.sm { min-height: 36px; padding: 6px 10px; font-size: 13px; }
 .online-note { font-size: 13px; color: var(--muted); padding: 4px 2px 8px; }
+.online-debug { margin-top: 12px; font-size: 13px; }
+.online-debug summary { color: var(--muted); cursor: pointer; padding: 8px 2px; min-height: 32px; }
+.online-debug pre { white-space: pre-wrap; word-break: break-all; font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--fill, #f2f2f7);
+  border-radius: 10px; padding: 10px; margin: 4px 0 8px; max-height: 60vh; overflow: auto; -webkit-user-select: text; user-select: text; }
 
 #tooltip {
   position: absolute; background: rgba(255,255,255,0.96); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);

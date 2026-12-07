@@ -981,12 +981,58 @@ const FDC_API_KEY = 'DEMO_KEY';
 const online = { query: '', status: 'idle', groups: [], timer: null, seq: 0 };
 const onlineResults = new Map();      // id -> result, for the buttons
 
+// Every online request is written to a debug log that the page shows under the results (tap "Debug info"),
+// so problems can be seen on an iPhone without developer tools.
+const debugLog = [];
+function dbg(entry) { debugLog.push({ t: new Date().toLocaleTimeString(), ...entry }); if (debugLog.length > 60) debugLog.shift(); }
+const maskKey = u => u.replace(/(api_key=)[^&]+/i, (m, k) => k + (FDC_API_KEY === 'DEMO_KEY' ? 'DEMO_KEY' : '•••' + FDC_API_KEY.slice(-4)));
+class SearchError extends Error {}
+// fetch JSON with a time limit, logging URL, status, timing, content type, start of the response, or the error
+async function fetchJson(source, url, { timeout = 12000, attempt = 1 } = {}) {
+  const t0 = performance.now();
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctl && setTimeout(() => ctl.abort(), timeout);
+  const e = { source, attempt, url: maskKey(url) };
+  let res, text;
+  try {
+    res = await fetch(url, { signal: ctl ? ctl.signal : undefined, headers: { Accept: 'application/json' } });
+    e.status = `${res.status} ${res.statusText || ''}`.trim();
+    e.type = res.type; e.contentType = res.headers.get('content-type') || '';
+    text = await res.text();
+    e.bytes = text.length; e.snippet = text.slice(0, 300);
+  } catch (err) {
+    e.ms = Math.round(performance.now() - t0);
+    e.error = `${err && err.name || 'Error'}: ${err && err.message || err}` +
+      (err && err.name === 'AbortError' ? ` (no answer within ${timeout / 1000} s)` : err && err.name === 'TypeError' ? ' (network blocked, offline, or CORS refused; see notes below)' : '');
+    dbg(e); clearTimeout(timer);
+    const x = new SearchError(err && err.name === 'AbortError' ? 'no answer (timed out)' : 'could not connect');
+    x.retry = true; throw x;
+  }
+  clearTimeout(timer);
+  e.ms = Math.round(performance.now() - t0);
+  if (!res.ok) {
+    dbg(e);
+    const x = new SearchError(res.status === 429 ? 'too many searches (rate limit); try again later' : `HTTP ${res.status}`);
+    x.status = res.status; x.retry = res.status >= 500 || res.status === 0; throw x;
+  }
+  try { const j = JSON.parse(text); dbg({ ...e, snippet: undefined, ok: true }); return j; }
+  catch (err) { e.error = 'Answer was not JSON: ' + err.message; dbg(e); throw new SearchError('unexpected answer (not JSON)'); }
+}
+// one retry after a short pause for timeouts, network errors and 5xx
+async function fetchJsonRetry(source, url) {
+  try { return await fetchJson(source, url); }
+  catch (err) {
+    if (!err.retry) throw err;
+    await new Promise(r => setTimeout(r, 1200));
+    return fetchJson(source, url, { attempt: 2 });
+  }
+}
+
 async function searchUSDA(q) {
   const types = encodeURIComponent('Foundation,SR Legacy,Survey (FNDDS)');
-  const r = await fetch(`https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${FDC_API_KEY}&query=${encodeURIComponent(q)}&pageSize=15&dataType=${types}`);
-  if (r.status === 429) throw new Error('USDA search limit reached for this hour. Try again later.');
-  if (!r.ok) throw new Error(`USDA search failed (HTTP ${r.status}).`);
-  const j = await r.json();
+  let j;
+  try { j = await fetchJsonRetry('USDA', `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${FDC_API_KEY}&query=${encodeURIComponent(q)}&pageSize=15&dataType=${types}`); }
+  catch (err) { throw new SearchError('USDA search failed: ' + err.message + '.'); }
   return (j.foods || []).map(f => {
     const n = (...ids) => { for (const id of ids) { const x = (f.foodNutrients || []).find(v => v.nutrientId === id); if (x && x.value != null) return +x.value; } return null; };
     return { id: 'fdc' + f.fdcId, name: f.description, source: 'USDA FoodData Central', tag: 'USDA',
@@ -994,14 +1040,23 @@ async function searchUSDA(q) {
       per100: { p: n(1003), f: n(1004), c: n(1005, 1050), fbr: n(1079) ?? 0 } };
   });
 }
+// Open Food Facts has two search services: the newer search.openfoodfacts.org and the older cgi/search.pl,
+// which often answers 503 when busy. Try the newer one first, then the older one.
 async function searchOFF(q) {
   const fields = 'code,product_name,brands,nutriments,serving_quantity';
-  const r = await fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=15&fields=${fields}`);
-  if (!r.ok) throw new Error(`Open Food Facts search failed (HTTP ${r.status}).`);
-  const j = await r.json();
-  return (j.products || []).filter(p => p.product_name).map(p => {
+  const urls = [
+    `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=15&fields=${fields}`,
+    `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=15&fields=${fields}`,
+  ];
+  let j = null, lastErr = null;
+  for (const u of urls) {
+    try { j = await fetchJsonRetry('Open Food Facts', u); break; } catch (err) { lastErr = err; }
+  }
+  if (!j) { const x = new SearchError('Open Food Facts search failed: ' + (lastErr ? lastErr.message : 'unknown') + '.'); x.quiet = true; throw x; }
+  const list = j.hits || j.products || [];
+  return list.filter(p => p && p.product_name && p.code).map(p => {
     const m = p.nutriments || {}, g = k => (m[k] == null || m[k] === '' ? null : +m[k]);
-    const brand = (p.brands || '').split(',')[0].trim();
+    const brand = (Array.isArray(p.brands) ? p.brands[0] || '' : (p.brands || '').split(',')[0]).trim();
     return { id: 'off' + p.code, name: p.product_name + (brand ? ` (${brand})` : ''), source: 'Open Food Facts', tag: 'Open Food Facts',
       url: `https://world.openfoodfacts.org/product/${encodeURIComponent(p.code)}`, code: p.code, sq: +p.serving_quantity > 0 ? +p.serving_quantity : null,
       per100: { p: g('proteins_100g'), f: g('fat_100g'), c: g('carbohydrates_100g'), fbr: g('fiber_100g') ?? 0 } };
@@ -1036,15 +1091,47 @@ async function runOnlineSearch(q) {
   online.query = q; online.status = 'loading'; online.groups = []; drawOnline();
   const sources = [['Fast food menus', searchFastFood], ['USDA FoodData Central', searchUSDA], ['Open Food Facts', searchOFF]];
   if (!restaurants.length) sources.shift();
-  const settled = await Promise.allSettled(sources.map(([, fn]) => fn(q)));
+  dbg({ source: 'Search', note: `“${q}” — sources: ${sources.map(s => s[0]).join(', ')}` });
+  const settled = await Promise.allSettled(sources.map(([title, fn]) => {
+    const t0 = performance.now();
+    return fn(q).then(v => { dbg({ source: title, note: `${v.length} results in ${Math.round(performance.now() - t0)} ms` }); return v; },
+      err => { dbg({ source: title, error: `gave up after ${Math.round(performance.now() - t0)} ms: ${err && err.message || err}` }); throw err; });
+  }));
   if (seq !== online.seq) return;                 // a newer search started
   online.status = 'done';
   online.groups = sources.map(([title], i) => {
     const st = settled[i];
-    if (st.status === 'rejected') return { title, error: st.reason && st.reason.message || 'Search failed.' };
+    if (st.status === 'rejected') return { title, error: st.reason && st.reason.message || 'Search failed.', quiet: !!(st.reason && st.reason.quiet) };
     return { title, items: st.value.filter(x => x.per100.p != null && x.per100.f != null && x.per100.c != null) };
   });
+  // if Open Food Facts is down but something else worked, leave it out quietly (details stay in the debug panel)
+  const someResults = online.groups.some(g => g.items && g.items.length);
+  online.allFailed = !online.groups.some(g => !g.error && g.title !== 'Fast food menus');   // both online services failed
+  online.groups = online.groups.filter(g => !(g.error && g.quiet && someResults));
   drawOnline();
+}
+function debugText() {
+  let frame = 'no';
+  try { frame = window.self !== window.top ? 'yes' : 'no'; } catch (_) { frame = 'yes (cross-origin)'; }
+  const env = [
+    `Page: ${location.protocol}//${location.host}${location.pathname}`,
+    `Origin: ${location.origin}   In a frame/preview: ${frame}   Online: ${navigator.onLine}`,
+    `Browser: ${navigator.userAgent}`,
+    `USDA key: ${FDC_API_KEY === 'DEMO_KEY' ? 'DEMO_KEY (shared, about 30 searches an hour)' : 'personal key'}`,
+  ];
+  const lines = debugLog.map(e => [
+    `[${e.t}] ${e.source}${e.attempt > 1 ? ` (try ${e.attempt})` : ''}${e.note ? ': ' + e.note : ''}`,
+    e.url ? `  URL: ${e.url}` : '',
+    e.status ? `  Status: ${e.status}   ${e.ms} ms   ${e.contentType || ''}${e.type ? '   type ' + e.type : ''}${e.bytes != null ? '   ' + e.bytes + ' bytes' : ''}` : (e.ms != null && e.url ? `  ${e.ms} ms` : ''),
+    e.error ? `  Error: ${e.error}` : '',
+    e.snippet ? `  Answer starts: ${e.snippet.replace(/\s+/g, ' ')}` : '',
+  ].filter(Boolean).join('\n'));
+  const notes = [
+    'Notes: "TypeError ... Load failed / Failed to fetch" means the browser could not reach the site at all:',
+    'no internet, a content blocker or Private Relay/VPN, or the page is open inside an app preview that blocks network requests.',
+    'Try opening the page in Safari itself. HTTP 429 = too many searches; HTTP 5xx = the service is busy or down.',
+  ];
+  return env.join('\n') + '\n\n' + (lines.join('\n\n') || '(no requests yet)') + '\n\n' + notes.join('\n');
 }
 // called after every table redraw: offer the search, and start it by itself when nothing in the list matches
 function renderOnline(q, matches) {
@@ -1085,7 +1172,14 @@ function drawOnline() {
         <button class="btn sm" type="button" data-act="calc" data-id="${esc(x.id)}" title="Open in the calculator">Calc</button></span></li>`;
     }).join('') + '</ul></div>';
   }).join('');
-  box.innerHTML = `<div class="online-head">Online results for “${esc(q)}”</div>${groups}`;
+  const debug = `<details class="online-debug"${online.allFailed ? ' open' : ''}><summary>Debug info</summary>
+    <pre id="debugText">${esc(debugText())}</pre><button class="btn sm" type="button" id="debugCopy">Copy</button></details>`;
+  box.innerHTML = `<div class="online-head">Online results for “${esc(q)}”</div>${groups}${debug}`;
+  $('debugCopy').addEventListener('click', async () => {
+    const t = debugText();
+    try { await navigator.clipboard.writeText(t); $('debugCopy').textContent = 'Copied'; }
+    catch (_) { const r = document.createRange(); r.selectNodeContents($('debugText')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); $('debugCopy').textContent = 'Selected: tap Copy'; }
+  });
   box.querySelectorAll('button[data-act]').forEach(b => b.addEventListener('click', () => {
     const x = onlineResults.get(b.dataset.id); if (!x) return;
     if (b.dataset.act === 'calc') sendToCalculator({ name: x.name, sq: x.sq, per100: x.per100, code: x.code, source: x.source, perServing: !!x.servingOnly });
