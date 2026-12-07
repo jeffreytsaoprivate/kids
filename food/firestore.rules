@@ -1,0 +1,52 @@
+rules_version = '2';
+// Firestore rules for the PFC food app (Firebase console > Firestore Database > Rules).
+// - Anyone can read the food list, without signing in.
+// - Adding a food needs a Google sign-in, and the food must name its author (createdBy.uid = the signed-in account).
+// - Only the author, or an admin, can change or delete a food; nobody can change who added it.
+// - Anonymous sign-ins can no longer write.
+// If your project has other rules (other apps), add the "match /artifacts/..." blocks below inside your existing
+// "match /databases/{database}/documents" block, and make sure no broader rule (for example one ending in
+// {document=**} that allows writes) also covers these paths: Firestore allows a write if ANY matching rule allows it.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Paste your account id from the app's Settings (after you sign in) between the quotes. More than one: ['id1', 'id2'].
+    function isAdmin() {
+      return request.auth != null && request.auth.uid in ['PASTE_YOUR_ACCOUNT_ID'];
+    }
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider in ['google.com', 'apple.com', 'facebook.com'];
+    }
+    function validFood(d) {
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 200
+        && d.p is number && d.f is number && d.c is number
+        && d.p >= 0 && d.f >= 0 && d.c >= 0 && d.p + d.f + d.c <= 10000
+        && d.size() <= 30;
+    }
+    function author(d) {
+      return d.get('createdBy', {}).get('uid', null);
+    }
+
+    // saved foods (Calculator and Scan tabs)
+    match /artifacts/{appId}/public/data/foods/{foodId} {
+      allow read: if true;
+      allow create: if signedIn() && validFood(request.resource.data)
+        && request.resource.data.createdBy.uid == request.auth.uid
+        && request.resource.data.createdBy.name is string
+        && request.resource.data.createdAt == request.time;
+      allow update: if signedIn() && validFood(request.resource.data)
+        && (author(resource.data) == request.auth.uid || isAdmin())
+        && author(request.resource.data) == author(resource.data)
+        && request.resource.data.updatedBy.uid == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if signedIn() && (author(resource.data) == request.auth.uid || isAdmin());
+    }
+
+    // restaurant menus (only used when the app has no Cloudflare address); written by the admin only
+    match /artifacts/{appId}/public/data/fastfood/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}

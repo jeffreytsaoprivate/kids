@@ -21,7 +21,8 @@
 //                       First time only: run "npx wrangler login" (opens the browser to sign in to Cloudflare).
 //   --no-deploy         build the Cloudflare files but don't upload them
 //   --cloudflare-dir D  another folder for the Cloudflare files
-//   --firebase FILE     also write restaurant menus to Firestore, reading FIREBASE_CONFIG from this file (needs: npm install firebase)
+//   --firebase FILE     also write restaurant menus to Firestore (old; not needed with Cloudflare, and the new firestore.rules
+//                       only let the admin write there, so this anonymous upload is refused)
 //
 // Restaurant menus (fastfoodnutrition.org)
 //   --only a,b,c        only these restaurants (ids as in the site's URLs, e.g. chick-fil-a)

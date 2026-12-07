@@ -33,6 +33,9 @@ const FB_VERSION = "10.14.1";
 // Empty: the page loads the whole foods.js (next to this page) instead, which is slower.
 // =====================================================================
 const FOOD_API_URL = "";
+// Google accounts that may change or delete any saved food (yours). After you sign in, Settings shows your account id:
+// paste it here AND in firestore.rules (isAdmin). Everyone else can only change the foods they added themselves.
+const ADMIN_UIDS = [];
 
 const CATEGORIES = ['Beverages', 'Carbs and flours', 'Condiments', 'Dairy food and eggs', 'Fruits', 'Meats', 'Mixed dishes', 'Nuts and beans', 'Oils and butters', 'Seafood', 'Sweets', 'Vegetables'];
 const CATEGORY_COLORS = {
@@ -89,15 +92,19 @@ const num = v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ---------- Firebase store ----------
-const store = { ready: null, db: null, col: null, fs: null };
+// Reading needs no sign-in (Firestore rules allow public reads). Saving needs a Google sign-in; each saved food
+// records who added it (createdBy: {uid, name}) and who last changed it (updatedBy). Email addresses are never stored.
+const store = { ready: null, db: null, col: null, fs: null, auth: null, A: null, user: null };
 store.ready = (async () => {
   if (FIREBASE_CONFIG.apiKey.startsWith('PASTE_')) throw new Error('Firebase apiKey not set — paste firebaseConfig from lib/firebase.js into this file.');
   const base = `https://www.gstatic.com/firebasejs/${FB_VERSION}`;
-  const [{ initializeApp }, fs, { getAuth, signInAnonymously }] = await Promise.all([
+  const [{ initializeApp }, fs, A] = await Promise.all([
     import(`${base}/firebase-app.js`), import(`${base}/firebase-firestore.js`), import(`${base}/firebase-auth.js`),
   ]);
   const app = initializeApp(FIREBASE_CONFIG);
-  await signInAnonymously(getAuth(app));
+  store.A = A;
+  store.auth = A.getAuth(app);
+  A.onAuthStateChanged(store.auth, u => { store.user = u && !u.isAnonymous ? u : null; renderAccount(); });
   store.fs = fs;
   store.db = fs.getFirestore(app);
   store.col = fs.collection(store.db, 'artifacts', FIREBASE_CONFIG.appId, 'public', 'data', COLLECTION_NAME);
@@ -106,6 +113,46 @@ store.ready.then(
   () => { $('conn').className = 'conn ok'; $('connText').textContent = `Firebase · ${COLLECTION_NAME}`; },
   err => { $('conn').className = 'conn err'; $('connText').textContent = `Firebase unavailable: ${err.message}`; console.error(err); }
 );
+// ---------- Google sign-in (only needed to save) ----------
+const isAdmin = u => !!u && ADMIN_UIDS.includes(u.uid);
+const userName = u => (u && (u.displayName || '').trim()) || 'Google user';
+async function signIn() {
+  await store.ready;
+  const A = store.A, provider = new A.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    await A.signInWithPopup(store.auth, provider);
+  } catch (err) {
+    const code = (err && err.code) || '';
+    if (/popup-closed-by-user|cancelled-popup-request|user-cancelled/.test(code)) return null;
+    if (/popup-blocked|operation-not-supported/.test(code)) { await A.signInWithRedirect(store.auth, provider); return null; }
+    if (/unauthorized-domain/.test(code)) throw new Error(`Google sign-in isn’t allowed on ${location.hostname || 'a page opened from a file'} yet. Add it in the Firebase console: Authentication > Settings > Authorized domains.`);
+    if (/operation-not-allowed/.test(code)) throw new Error('Google sign-in is not turned on yet. In the Firebase console: Authentication > Sign-in method > Google > Enable.');
+    throw err;
+  }
+  store.user = store.auth.currentUser;
+  renderAccount();
+  return store.user;
+}
+async function signOutNow() { await store.ready; await store.A.signOut(store.auth); }
+// the signed-in user, or a Google sign-in first (call this before any other await in a click handler, so the popup isn't blocked)
+async function requireUser() { await store.ready; return store.user || signIn(); }
+function renderAccount() {
+  const u = store.user;
+  const html = u
+    ? `<span class="acct-name">Signed in as ${esc(userName(u))}</span><button class="link-btn" data-act="signout" type="button">Sign out</button>`
+    : `<button class="link-btn" data-act="signin" type="button">Sign in with Google</button><span class="acct-note">to save foods</span>`;
+  document.querySelectorAll('.account').forEach(el => { el.innerHTML = html; });
+  const id = $('accountId');
+  if (id) id.innerHTML = u ? `Your account id: <code>${esc(u.uid)}</code>${isAdmin(u) ? ' (admin)' : ''}. Paste it into ADMIN_UIDS (foods_config.js) and firestore.rules to manage every food.` : '';
+  if (typeof updateSaveState === 'function') updateSaveState();
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('.account [data-act]');
+  if (!b) return;
+  try { if (b.dataset.act === 'signin') await signIn(); else await signOutNow(); }
+  catch (err) { console.error(err); alert(err.message); }
+});
 async function loadFoods() {
   await store.ready;
   const snap = await store.fs.getDocs(store.col);
@@ -251,16 +298,24 @@ const fastFoodSource = {
   },
 };
 async function saveFood(food) {
-  await store.ready;
-  const existing = foods.find(f => f.name.toLowerCase() === food.name.toLowerCase());
+  const user = await requireUser();
+  if (!user) return null;                                   // sign-in cancelled
+  const by = { uid: user.uid, name: userName(user) };
+  const { createdAt: _c, createdBy: _b, ...values } = food;
+  const existing = foods.find(f => f.id && !f.resultId && f.name.toLowerCase() === food.name.toLowerCase());
   if (existing) {
+    const owner = existing.createdBy && existing.createdBy.uid;
+    if (owner !== user.uid && !isAdmin(user))
+      throw new Error(existing.createdBy
+        ? `“${existing.name}” was added by ${existing.createdBy.name}, so only they can change it. Save yours under a different name.`
+        : `“${existing.name}” is one of the original foods, so only the admin can change it. Save yours under a different name.`);
     if (!confirm(`"${existing.name}" is already in the food list. Replace its values?`)) return null;
-    await store.fs.updateDoc(store.fs.doc(store.col, existing.id), food);
-    Object.assign(existing, food); enrich(existing);
+    await store.fs.updateDoc(store.fs.doc(store.col, existing.id), { ...values, updatedBy: by, updatedAt: store.fs.serverTimestamp() });
+    Object.assign(existing, values, { updatedBy: by }); enrich(existing);
     return existing.id;
   }
-  const ref = await store.fs.addDoc(store.col, food);
-  const row = { id: ref.id, ...food }; enrich(row); baseFoods.push(row); setFoods();
+  const ref = await store.fs.addDoc(store.col, { ...values, createdBy: by, createdAt: store.fs.serverTimestamp() });
+  const row = { id: ref.id, ...values, createdBy: by }; enrich(row); baseFoods.push(row); setFoods();
   return ref.id;
 }
 function onFoodsChanged() { if (mapReady) { updateOpacity(); updateGraphics(); renderCategoryButtons(); } }
@@ -382,7 +437,10 @@ function renderStatus(carbsPercent, kcal) {
   const [z, html] = statusHtml(carbsPercent);
   bar.classList.add(z); text.innerHTML = html;
 }
-function updateSaveState() { calc.save.disabled = calc.name.value.trim() === ''; }
+function updateSaveState() {
+  calc.save.disabled = calc.name.value.trim() === '';
+  calc.save.textContent = store.user ? 'Save' : 'Sign in to save';
+}
 
 [calc.fat, calc.carbs, calc.fiber, calc.protein].forEach(inp => {
   // select the whole value on tap, so typing replaces the 0 instead of appending to it (iPhone-friendly)
@@ -402,6 +460,7 @@ $('toggleButton').addEventListener('click', function () {
 calc.save.addEventListener('click', async () => {
   const name = calc.name.value.trim();
   if (!name) return;
+  try { if (!await requireUser()) return; } catch (err) { toast($('calcToast'), err.message, true, 0); return; }
   let p = num(calc.protein.value), f = num(calc.fat.value), c = num(calc.carbs.value), fbr = num(calc.fiber.value);
   if (fbr > c) { toast($('calcToast'), 'Fiber can’t be more than total carbs.', true); return; }
   const sg = num(calc.serving.value);
@@ -863,7 +922,7 @@ function showTooltip(event, d) {
   const per100 = v => d.pwKnown || !d.servingOnly ? v.toFixed(2) + 'g' : '—';
   tooltip.html(`${TT_CLOSE}<table>
 <tr><td colspan=5><strong>${esc(d.name)}</strong></td></tr>
-<tr><td colspan=5 style="color:#8a8a8e;padding-bottom:6px">${esc(d.category)}${d.source && d.source !== 'USDA FoodData Central' ? ' · ' + esc(d.source) : ''}${d.barcode ? ' · ' + esc(d.barcode) : ''}</td></tr>
+<tr><td colspan=5 style="color:#8a8a8e;padding-bottom:6px">${esc(d.category)}${d.source && d.source !== 'USDA FoodData Central' ? ' · ' + esc(d.source) : ''}${d.barcode ? ' · ' + esc(d.barcode) : ''}${d.createdBy && d.createdBy.name ? ' · added by ' + esc(d.createdBy.name) : ''}</td></tr>
 <tr><th></th><th>Per 100g</th><th>${servHdr}</th><th>% kcal</th><th>% net kcal</th></tr>
 <tr><td><b>Protein</b></td><td>${per100(d.p)}</td><td>${d.p_serving.toFixed(2)}g</td><td>${d.p_percent.toFixed(1)}%</td><td>${d.p_netpercent.toFixed(1)}%</td></tr>
 <tr><td><b>Fat</b></td><td>${per100(d.f)}</td><td>${d.f_serving.toFixed(2)}g</td><td>${d.f_percent.toFixed(1)}%</td><td>${d.f_netpercent.toFixed(1)}%</td></tr>
@@ -1167,7 +1226,7 @@ function renderProduct(code, pr) {
     <div class="status-bar scan-status" id="scanStatus"><div class="dot"></div><div class="status-text" id="scanStatusText"></div></div>`}
     <div class="result-actions">
       <select id="scanCategory" aria-label="Category">${CATEGORIES.map(c => `<option${c === category ? ' selected' : ''}>${c}</option>`).join('')}</select>
-      <button class="btn primary" id="scanSave" type="button"${missing ? ' disabled' : ''}>Save to food list</button>
+      <button class="btn primary" id="scanSave" type="button"${missing ? ' disabled' : ''}>${store.user ? 'Save to food list' : 'Sign in to save'}</button>
       <button class="btn" id="scanToCalc" type="button">Open in calculator</button>
     </div>
     <div class="toast hidden" id="scanSaveToast"></div>`;
@@ -1182,7 +1241,9 @@ function renderProduct(code, pr) {
   $('scanCategory').addEventListener('change', e => lastProduct.category = e.target.value);
   $('scanToCalc').addEventListener('click', () => sendToCalculator(lastProduct));
   $('scanSave').addEventListener('click', async e => {
-    const btn = e.currentTarget; btn.disabled = true;
+    const btn = e.currentTarget;
+    try { if (!await requireUser()) return; } catch (err) { toast($('scanSaveToast'), err.message, true, 0); return; }
+    btn.disabled = true;
     const P = lastProduct;
     const food = {
       name: P.name, category: P.category, portion: P.sq ? '1 serving' : '100 g', pw: P.sq,

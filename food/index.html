@@ -82,6 +82,12 @@ h1 { font: 700 34px/1.1 var(--font-display); letter-spacing: -0.02em; margin: 0;
 .conn.ok .dot { background: #34c759; }
 .conn.err .dot { background: var(--bad); }
 .conn.err { color: var(--bad); }
+.header-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.account { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.account .link-btn { background: none; border: 0; padding: 0; min-height: 0; font: inherit; color: var(--accent); font-weight: 600; cursor: pointer; }
+.account .acct-name { color: var(--text, #1c1c1e); }
+.sheet-account { margin: 2px 0 4px; font-size: 15px; }
+#accountId code { font-size: 12px; user-select: all; word-break: break-all; }
 
 /* ---------- Shared controls ---------- */
 .card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); }
@@ -480,7 +486,8 @@ input[type=number] { -moz-appearance: textfield; }
       </button>
       </div>
     </div>
-    <span class="conn" id="conn"><span class="dot"></span><span id="connText">Connecting to Firebase…</span></span>
+    <div class="header-status"><span class="conn" id="conn"><span class="dot"></span><span id="connText">Connecting to Firebase…</span></span>
+      <span class="account" aria-live="polite"></span></div>
   </header>
 
   <!-- ===================== CALCULATOR ===================== -->
@@ -639,6 +646,10 @@ input[type=number] { -moz-appearance: textfield; }
     <p class="sheet-note">Used for the green / yellow / red check on every tab. Your choice is remembered on this device.</p>
     <p class="sheet-label">Food list (map and table)</p>
     <div class="option-list" id="foodListOptions"></div>
+    <p class="sheet-label">Account</p>
+    <div class="account sheet-account"></div>
+    <p class="sheet-note">Everything works without signing in. Sign in with Google only to save foods; saved foods show your name, so others know who added them. Your email address is not stored.</p>
+    <p class="sheet-note" id="accountId"></p>
     <p class="sheet-label">Data sources</p>
     <ul class="credits">
       <li>Contains data from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a>, available under the
