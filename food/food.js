@@ -34,6 +34,7 @@ const CATEGORY_COLORS = {
   'Dairy food and eggs': ['#a9bccb', '#000'], 'Fruits': ['#ff9f0a', '#fff'], 'Meats': ['#e5484d', '#fff'],
   'Nuts and beans': ['#a2673f', '#fff'], 'Oils and butters': ['#f5cc2a', '#000'], 'Seafood': ['#f28b82', '#000'],
   'Vegetables': ['#34c759', '#000'],
+  'Fast food': ['#7c5cd6', '#fff'], 'Search results': ['#1c1c1e', '#fff'],
 };
 const MACRO = { protein: '#e8604c', fat: '#f2a33a', carbs: '#3d84c6' };
 
@@ -103,6 +104,33 @@ async function loadFoods() {
   const snap = await store.fs.getDocs(store.col);
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 }
+// ---------- Fast food source (online: Firebase collection filled by update-foods.mjs) ----------
+// One document per restaurant ({name, items:[{n,k,s,w,p,f,c,fb,cal,u}]}) plus an "_index" document listing them.
+const FASTFOOD_COLLECTION = 'fastfood';
+const fastFoodSource = {
+  _all: null,
+  ref(id) { return store.fs.doc(store.db, 'artifacts', FIREBASE_CONFIG.appId, 'public', 'data', FASTFOOD_COLLECTION, id); },
+  async list() {
+    await store.ready;
+    const s = await store.fs.getDoc(this.ref('_index'));
+    return s.exists() ? (s.data().restaurants || []) : [];
+  },
+  async items(id) {
+    await store.ready;
+    const s = await store.fs.getDoc(this.ref(id));
+    return s.exists() ? (s.data().items || []) : [];
+  },
+  // every restaurant at once, only when someone searches (about one read per restaurant, once per visit)
+  async all() {
+    if (!this._all) this._all = (async () => {
+      await store.ready;
+      const snap = await store.fs.getDocs(store.fs.collection(store.db, 'artifacts', FIREBASE_CONFIG.appId, 'public', 'data', FASTFOOD_COLLECTION));
+      return snap.docs.filter(d => d.id !== '_index').map(d => ({ id: d.id, name: d.data().name, items: d.data().items || [] }));
+    })();
+    this._all.catch(() => { this._all = null; });
+    return this._all;
+  },
+};
 async function saveFood(food) {
   await store.ready;
   const existing = foods.find(f => f.name.toLowerCase() === food.name.toLowerCase());
@@ -113,7 +141,7 @@ async function saveFood(food) {
     return existing.id;
   }
   const ref = await store.fs.addDoc(store.col, food);
-  const row = { id: ref.id, ...food }; enrich(row); foods.push(row);
+  const row = { id: ref.id, ...food }; enrich(row); baseFoods.push(row); setFoods();
   return ref.id;
 }
 function onFoodsChanged() { if (mapReady) { updateOpacity(); updateGraphics(); renderCategoryButtons(); } }
@@ -290,7 +318,15 @@ updateSaveState();
 // =====================================================================
 // Food map  (ported from food.html; data now comes from Firebase)
 // =====================================================================
-let foods = [];
+let foods = [];              // what the map and table show: baseFoods + search results (+ one restaurant in "Fast food")
+let baseFoods = [];          // the regular food list
+let extraFoods = [];         // foods added from the online search
+let ffFoods = [];            // the chosen restaurant's menu
+let restaurants = [];        // [{id, name, count}]
+const ffCache = {};
+const RESTAURANT_KEY = 'pfc_restaurant';
+let restaurantId = (() => { try { return localStorage.getItem(RESTAURANT_KEY); } catch (_) { return null; } })();
+function setFoods() { foods = baseFoods.concat(extraFoods, showCategory === 'Fast food' ? ffFoods : []); }
 let foodsLoaded = null;
 let mapReady = false;
 let showPerServing = true, showNetCarbs = true, showShapeMap = 'triangle';
@@ -333,7 +369,7 @@ function enrich(d) {
 }
 function ensureFoodsLoaded() {
   if (!foodsLoaded) {
-    foodsLoaded = loadFoods().then(rows => { foods = rows.map(enrich); return foods; });
+    foodsLoaded = loadFoods().then(rows => { baseFoods = rows.map(enrich); setFoods(); return foods; });
     foodsLoaded.catch(() => { foodsLoaded = null; });
   }
   return foodsLoaded;
@@ -348,7 +384,9 @@ async function ensureMap(force = false) {
     $('table-container').innerHTML = `<div class="empty">Couldn’t load foods: ${esc(err.message)}</div>`;
     return;
   }
+  try { restaurants = (await fastFoodSource.list()).slice().sort((a, b) => a.name.localeCompare(b.name)); } catch (e) { restaurants = []; console.warn(e); }
   mapReady = true;
+  if (showCategory === 'Fast food') { await selectCategory('Fast food'); return; }
   renderCategoryButtons();
   updateOpacity();
   updateGraphics();
@@ -368,23 +406,58 @@ $('toggle_perserving').addEventListener('click', () => { showPerServing = !showP
 $('toggle_netcarbs').addEventListener('click', () => { showNetCarbs = !showNetCarbs; setLabels(); updateGraphics(); });
 setLabels();
 
-function renderCategoryButtons() {
+// one restaurant's menu row -> a food like the others (values per 100 g when the weight is known, else per serving)
+function fastFoodRow(it, restaurantName) {
+  const w = +it.w > 0 ? +it.w : null, k = w ? 100 / w : 1;
+  return { name: it.n, category: 'Fast food', portion: it.s || '1 serving', pw: w, p: num(it.p) * k, f: num(it.f) * k, c: num(it.c) * k,
+    fbr: Math.min(num(it.fb), num(it.c)) * k, g: 0, servingOnly: !w, source: restaurantName, section: it.k || '' };
+}
+async function loadRestaurant(id) {
+  if (!ffCache[id]) {
+    const r = restaurants.find(x => x.id === id);
+    ffCache[id] = (await fastFoodSource.items(id)).map(it => enrich(fastFoodRow(it, r ? r.name : id)));
+  }
+  ffFoods = ffCache[id];
+}
+async function selectCategory(cat) {
+  showCategory = cat; highlightFood = null; hideTooltip();
+  if (cat === 'Fast food' && restaurants.length) {
+    if (!restaurants.some(r => r.id === restaurantId)) restaurantId = (restaurants.find(r => r.id === 'mcdonalds') || restaurants[0]).id;
+    renderCategoryButtons(true);
+    try { await loadRestaurant(restaurantId); } catch (e) { ffFoods = []; console.error(e); }
+  }
+  setFoods(); renderCategoryButtons(); updateOpacity(); updateGraphics();
+}
+function renderCategoryButtons(loading = false) {
   const box = $('category-container');
   const counts = d3.rollup(foods, v => v.length, d => d.category);
+  const cats = CATEGORIES.slice();
+  if (restaurants.length) cats.push('Fast food');
+  if (extraFoods.length) cats.push('Search results');
+  const ffTotal = d3.sum(restaurants, r => r.count || 0);
   box.innerHTML = '';
-  [['Show all', 'conic-gradient(#e5484d, #ff9f0a, #f5cc2a, #34c759, #4c8df6, #a2673f, #e5484d)'], ...CATEGORIES.map(c => [c, CATEGORY_COLORS[c][0]])].forEach(([cat, bg]) => {
+  [['Show all', 'conic-gradient(#e5484d, #ff9f0a, #f5cc2a, #34c759, #4c8df6, #a2673f, #e5484d)'], ...cats.map(c => [c, CATEGORY_COLORS[c][0]])].forEach(([cat, bg]) => {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'category-button' + (cat === showCategory ? ' checked' : '');
     b.dataset.cat = cat;
-    b.innerHTML = `<span class="cat-dot" style="background:${bg}"></span><span class="cat-name">${esc(cat)}</span><span class="n">${cat === 'Show all' ? foods.length : (counts.get(cat) || 0)}</span>`;
-    b.addEventListener('click', () => {
-      showCategory = (showCategory === cat) ? 'Show all' : cat;
-      highlightFood = null; hideTooltip();
-      box.querySelectorAll('.category-button').forEach(x => x.classList.toggle('checked', x.dataset.cat === showCategory));
-      updateOpacity(); updateGraphics();
-    });
+    const n = cat === 'Show all' ? baseFoods.length + extraFoods.length : cat === 'Fast food' ? ffTotal : (counts.get(cat) || 0);
+    b.innerHTML = `<span class="cat-dot" style="background:${bg}"></span><span class="cat-name">${esc(cat)}</span><span class="n">${n}</span>`;
+    b.addEventListener('click', () => selectCategory(showCategory === cat ? 'Show all' : cat));
     box.appendChild(b);
   });
+  if (showCategory === 'Fast food' && restaurants.length) {
+    const wrap = document.createElement('label');
+    wrap.className = 'ff-pick';
+    wrap.innerHTML = `<span>Restaurant</span><select id="restaurantPick" aria-label="Restaurant">${restaurants.map(r =>
+      `<option value="${esc(r.id)}"${r.id === restaurantId ? ' selected' : ''}>${esc(r.name)} (${r.count || 0})</option>`).join('')}</select>` +
+      (loading ? '<em>Loading…</em>' : '');
+    wrap.querySelector('select').addEventListener('change', e => {
+      restaurantId = e.target.value;
+      try { localStorage.setItem(RESTAURANT_KEY, restaurantId); } catch (_) {}
+      selectCategory('Fast food');
+    });
+    box.appendChild(wrap);
+  }
 }
 function updateOpacity() {
   foods.forEach(d => {
@@ -520,7 +593,8 @@ function updateTable() {
     return `<tr class="${cls}" data-name="${esc(d.name)}"><td>${esc(d.name)}${tag}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('');
   container.innerHTML = `<table class="nutrienttable"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>` +
-    (rows.length ? '' : '<div class="empty">No foods match.</div>');
+    (rows.length ? '' : `<div class="empty">No foods match${filter.length >= 3 ? ' in this list' : ''}.</div>`);
+  renderOnline($('filterName').value.trim(), rows.length);
   container.querySelectorAll('th').forEach(th => th.addEventListener('click', () => {
     const c = +th.dataset.col;
     sortState = { col: c, asc: sortState.col === c ? !sortState.asc : c === 0 };
@@ -584,7 +658,9 @@ function showHelpInfo(event) {
     + '<li>Foods closer to the top have more carbohydrates, so large circles on the top are not favorable</li>'
     + '<li>"Net carbs" are calculated by subtracting dietary fibers from carbs, as fibers are not digested</li>'
     + `<li>The background shows your carb guideline (gear button): green up to ${CARB_GUIDELINE_OF()}% carbs, yellow for the next 10 points, red above that</li>`
-    + '<li>USDA foods are from FoodData Central; foods you save from the Calculator or Scan tabs are tagged in the table</li></ul>')
+    + '<li>USDA foods are from FoodData Central; foods you save from the Calculator or Scan tabs are tagged in the table</li>'
+    + '<li>Fast food menus are from fastfoodnutrition.org; pick a restaurant under Fast food</li>'
+    + '<li>Can’t find a food? Type its name in the table’s search box to look it up online (USDA, Open Food Facts and all restaurant menus)</li></ul>')
     .style('display', 'block').style('opacity', 1);
   placeTooltip(event);
 }
@@ -886,14 +962,147 @@ function renderScanStatus() {
 }
 function sendToCalculator(P) {
   calc.name.value = P.name;
-  calc.category.value = P.category;
-  calc.basis.value = '100g';
-  calc.serving.value = P.sq || '';
+  if (P.category) calc.category.value = P.category;
+  calc.basis.value = P.perServing ? 'serving' : '100g';
+  calc.serving.value = P.perServing ? '' : (P.sq || '');
   calc.fat.value = P.per100.f ?? 0; calc.carbs.value = P.per100.c ?? 0;
   calc.fiber.value = P.per100.fbr ?? 0; calc.protein.value = P.per100.p ?? 0;
-  calc.source = 'Open Food Facts'; calc.barcode = P.code;
+  calc.source = P.source || 'Open Food Facts'; calc.barcode = P.code || null;
   updateCalc(); updateSaveState();
   showTab('calc', true);
+}
+
+// =====================================================================
+// Online search (food map table): USDA FoodData Central, Open Food Facts, and every downloaded restaurant menu
+// =====================================================================
+// USDA's free DEMO_KEY allows about 30 searches an hour. For more, get a free key at
+// https://fdc.nal.usda.gov/api-key-signup and paste it here.
+const FDC_API_KEY = 'DEMO_KEY';
+const online = { query: '', status: 'idle', groups: [], timer: null, seq: 0 };
+const onlineResults = new Map();      // id -> result, for the buttons
+
+async function searchUSDA(q) {
+  const types = encodeURIComponent('Foundation,SR Legacy,Survey (FNDDS)');
+  const r = await fetch(`https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${FDC_API_KEY}&query=${encodeURIComponent(q)}&pageSize=15&dataType=${types}`);
+  if (r.status === 429) throw new Error('USDA search limit reached for this hour. Try again later.');
+  if (!r.ok) throw new Error(`USDA search failed (HTTP ${r.status}).`);
+  const j = await r.json();
+  return (j.foods || []).map(f => {
+    const n = (...ids) => { for (const id of ids) { const x = (f.foodNutrients || []).find(v => v.nutrientId === id); if (x && x.value != null) return +x.value; } return null; };
+    return { id: 'fdc' + f.fdcId, name: f.description, source: 'USDA FoodData Central', tag: 'USDA',
+      url: `https://fdc.nal.usda.gov/food-details/${f.fdcId}/nutrients`, sq: null,
+      per100: { p: n(1003), f: n(1004), c: n(1005, 1050), fbr: n(1079) ?? 0 } };
+  });
+}
+async function searchOFF(q) {
+  const fields = 'code,product_name,brands,nutriments,serving_quantity';
+  const r = await fetch(`https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=15&fields=${fields}`);
+  if (!r.ok) throw new Error(`Open Food Facts search failed (HTTP ${r.status}).`);
+  const j = await r.json();
+  return (j.products || []).filter(p => p.product_name).map(p => {
+    const m = p.nutriments || {}, g = k => (m[k] == null || m[k] === '' ? null : +m[k]);
+    const brand = (p.brands || '').split(',')[0].trim();
+    return { id: 'off' + p.code, name: p.product_name + (brand ? ` (${brand})` : ''), source: 'Open Food Facts', tag: 'Open Food Facts',
+      url: `https://world.openfoodfacts.org/product/${encodeURIComponent(p.code)}`, code: p.code, sq: +p.serving_quantity > 0 ? +p.serving_quantity : null,
+      per100: { p: g('proteins_100g'), f: g('fat_100g'), c: g('carbohydrates_100g'), fbr: g('fiber_100g') ?? 0 } };
+  });
+}
+// all restaurant menus (downloaded by update-foods.mjs), matched on every word of the search
+async function searchFastFood(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const out = [];
+  for (const r of await fastFoodSource.all()) {
+    for (const it of r.items) {
+      const hay = (r.name + ' ' + it.n).toLowerCase();
+      if (!words.every(w => hay.includes(w))) continue;
+      const w = +it.w > 0 ? +it.w : null, k = w ? 100 / w : 1;
+      out.push({ id: `ff:${r.id}:${it.u || it.n}`, name: it.n, source: r.name, tag: r.name, url: `https://fastfoodnutrition.org${it.u || ''}`,
+        sq: w, servingOnly: !w, portion: it.s,
+        per100: { p: num(it.p) * k, f: num(it.f) * k, c: num(it.c) * k, fbr: Math.min(num(it.fb), num(it.c)) * k } });
+      if (out.length >= 40) return out;
+    }
+  }
+  return out;
+}
+
+function carbPct(x) {
+  const { p, f, c, fbr } = x.per100;
+  const cc = showNetCarbs ? Math.max(c - (fbr || 0), 0) : c;
+  const tot = p * 4 + f * 9 + cc * 4;
+  return tot > 0 ? cc * 4 / tot * 100 : 0;
+}
+async function runOnlineSearch(q) {
+  const seq = ++online.seq;
+  online.query = q; online.status = 'loading'; online.groups = []; drawOnline();
+  const sources = [['Fast food menus', searchFastFood], ['USDA FoodData Central', searchUSDA], ['Open Food Facts', searchOFF]];
+  if (!restaurants.length) sources.shift();
+  const settled = await Promise.allSettled(sources.map(([, fn]) => fn(q)));
+  if (seq !== online.seq) return;                 // a newer search started
+  online.status = 'done';
+  online.groups = sources.map(([title], i) => {
+    const st = settled[i];
+    if (st.status === 'rejected') return { title, error: st.reason && st.reason.message || 'Search failed.' };
+    return { title, items: st.value.filter(x => x.per100.p != null && x.per100.f != null && x.per100.c != null) };
+  });
+  drawOnline();
+}
+// called after every table redraw: offer the search, and start it by itself when nothing in the list matches
+function renderOnline(q, matches) {
+  const box = $('onlineResults');
+  if (!box) return;
+  clearTimeout(online.timer);
+  if (q.length < 3) { online.query = ''; online.status = 'idle'; box.innerHTML = ''; return; }
+  if (q !== online.query) {
+    online.query = q; online.status = 'idle'; online.groups = []; online.seq++;
+    if (!matches) online.timer = setTimeout(() => runOnlineSearch(q), 700);
+  }
+  drawOnline();
+}
+function drawOnline() {
+  const box = $('onlineResults');
+  const q = online.query;
+  if (!q) { box.innerHTML = ''; return; }
+  if (online.status === 'idle') {
+    box.innerHTML = `<button class="btn online-go" type="button" id="onlineGo">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg>
+      Search online for “${esc(q)}”</button>`;
+    $('onlineGo').addEventListener('click', () => runOnlineSearch(q));
+    return;
+  }
+  if (online.status === 'loading') { box.innerHTML = `<div class="online-head">Searching online for “${esc(q)}”…</div>`; return; }
+  onlineResults.clear();
+  const groups = online.groups.map(g => {
+    if (g.error) return `<div class="online-group"><h3>${esc(g.title)}</h3><div class="online-note">${esc(g.error)}</div></div>`;
+    if (!g.items.length) return `<div class="online-group"><h3>${esc(g.title)}</h3><div class="online-note">No matches.</div></div>`;
+    return `<div class="online-group"><h3>${esc(g.title)} <span class="n">${g.items.length}</span></h3><ul>` + g.items.map(x => {
+      onlineResults.set(x.id, x);
+      const pc = carbPct(x), u = x.servingOnly ? 'per serving' : 'per 100 g';
+      const fmt = v => (Math.round(v * 10) / 10).toString();
+      return `<li><div class="o-main"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>
+        <span class="o-sub">${g.title === 'Fast food menus' ? esc(x.tag) + ' · ' : ''}P ${fmt(x.per100.p)} · F ${fmt(x.per100.f)} · C ${fmt(x.per100.c)} g ${u}</span></div>
+        <span class="o-pct" style="color:${colorScale(pc)}">${pc.toFixed(0)}%<small>carbs</small></span>
+        <span class="o-btns"><button class="btn sm" type="button" data-act="map" data-id="${esc(x.id)}" title="Add to the map">Map</button>
+        <button class="btn sm" type="button" data-act="calc" data-id="${esc(x.id)}" title="Open in the calculator">Calc</button></span></li>`;
+    }).join('') + '</ul></div>';
+  }).join('');
+  box.innerHTML = `<div class="online-head">Online results for “${esc(q)}”</div>${groups}`;
+  box.querySelectorAll('button[data-act]').forEach(b => b.addEventListener('click', () => {
+    const x = onlineResults.get(b.dataset.id); if (!x) return;
+    if (b.dataset.act === 'calc') sendToCalculator({ name: x.name, sq: x.sq, per100: x.per100, code: x.code, source: x.source, perServing: !!x.servingOnly });
+    else addResultToMap(x);
+  }));
+}
+function addResultToMap(x) {
+  let d = extraFoods.find(e => e.resultId === x.id);
+  if (!d) {
+    d = enrich({ name: x.name, category: 'Search results', portion: x.portion || (x.sq ? '1 serving' : '100 g'), pw: x.sq,
+      p: x.per100.p, f: x.per100.f, c: x.per100.c, fbr: Math.min(x.per100.fbr || 0, x.per100.c), g: 0,
+      servingOnly: !!x.servingOnly, source: x.source, resultId: x.id });
+    extraFoods.push(d);
+  }
+  showCategory = 'Search results'; highlightFood = d.name;
+  setFoods(); renderCategoryButtons(); updateOpacity(); updateBubbleChart(); updateTable();
+  $('chart').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 // =====================================================================
