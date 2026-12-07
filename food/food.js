@@ -940,6 +940,7 @@ function renderProduct(code, pr) {
         ${row('', 'protein', 'Protein', 'p')}
       </tbody>
     </table>
+    <div class="credit-line">Contains data from <a href="https://world.openfoodfacts.org/product/${encodeURIComponent(code)}" target="_blank" rel="noopener">Open Food Facts</a>, available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">Open Database License</a>.</div>
     ${missing ? '<div class="toast err">Some macros are missing for this product in Open Food Facts — fill them in on the Calculator tab before saving.</div>' : `
     <div class="result-chart">
       <canvas id="scanDonut" class="donut"></canvas>
@@ -1211,7 +1212,9 @@ function drawOnline() {
   // results themselves are rows in the table above; here only problems, "nothing found", and the debug panel
   const found = online.groups.reduce((n, g) => n + (g.items ? g.items.length : 0), 0);
   const groups = online.groups.filter(g => g.error).map(g => `<div class="online-note">${esc(g.error)}</div>`).join('') +
-    (found ? `<div class="online-note">${found} online result${found === 1 ? '' : 's'} added to the table above. Tap Map to show one on the map.</div>`
+    (found ? `<div class="online-note">${found} online result${found === 1 ? '' : 's'} added to the table above. Tap Map to show one on the map.` +
+      (online.groups.some(g => g.title === 'Open Food Facts' && g.items && g.items.length)
+        ? ' Contains data from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a>, available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">Open Database License</a>.' : '') + '</div>'
            : '<div class="online-note">No online matches.</div>');
   const debug = `<details class="online-debug"${online.allFailed ? ' open' : ''}><summary>Debug info (tap to show)</summary>
     <pre id="debugText">${esc(debugText())}</pre><button class="btn sm" type="button" id="debugCopy">Copy</button></details>`;

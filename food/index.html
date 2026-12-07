@@ -338,6 +338,11 @@ input[type=number] { -moz-appearance: textfield; }
 .option .check { margin-top: 2px; }
 .sheet { max-height: 92vh; overflow: auto; }
 .sheet-note { font-size: 12.5px; color: var(--muted); margin: 10px 4px 0; line-height: 1.45; }
+.credits { margin: 0 4px; padding: 0 0 0 16px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.credits li { margin: 0 0 6px; }
+.credits a { color: var(--accent); }
+.credit-line { font-size: 11.5px; color: var(--muted); margin: 6px 2px 0; line-height: 1.4; }
+.credit-line a, .online-note a { color: inherit; }
 .map-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); }
 .map-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .map-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
@@ -630,6 +635,16 @@ input[type=number] { -moz-appearance: textfield; }
     <p class="sheet-label">Carb guideline</p>
     <div class="option-list" id="guidelineOptions"></div>
     <p class="sheet-note">Used for the green / yellow / red check on every tab. Your choice is remembered on this device.</p>
+    <p class="sheet-label">Data sources</p>
+    <ul class="credits">
+      <li>Contains data from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a>, available under the
+        <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">Open Database License</a> (ODbL).
+        Barcode scans and online search results come from the Open Food Facts database.</li>
+      <li>Food values from <a href="https://fdc.nal.usda.gov" target="_blank" rel="noopener">USDA FoodData Central</a>
+        (U.S. Department of Agriculture, Agricultural Research Service), public domain.</li>
+      <li>Restaurant menus from <a href="https://fastfoodnutrition.org" target="_blank" rel="noopener">fastfoodnutrition.org</a>.
+        Brand names and trademarks belong to their owners.</li>
+    </ul>
   </div>
 </div>
 
