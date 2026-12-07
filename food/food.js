@@ -684,7 +684,7 @@ function showHelpInfo(event) {
     + `<li>The background shows your carb guideline (gear button): green up to ${CARB_GUIDELINE_OF()}% carbs, yellow for the next 10 points, red above that</li>`
     + '<li>USDA foods are from FoodData Central; foods you save from the Calculator or Scan tabs are tagged in the table</li>'
     + '<li>Fast food menus are from fastfoodnutrition.org; pick a restaurant under Fast food</li>'
-    + '<li>Can’t find a food? Type its name in the table’s search box to look it up online (USDA, Open Food Facts and all restaurant menus)</li></ul>')
+    + '<li>Can’t find a food? Type its name in the table’s search box to look it up online (Open Food Facts and all restaurant menus)</li></ul>')
     .style('display', 'block').style('opacity', 1);
   placeTooltip(event);
 }
@@ -998,18 +998,16 @@ function sendToCalculator(P) {
 }
 
 // =====================================================================
-// Online search (food map table): USDA FoodData Central, Open Food Facts, and every downloaded restaurant menu
+// Online search (food map table): Open Food Facts and every downloaded restaurant menu
+// (USDA isn't searched online: its foods are already in the built-in list)
 // =====================================================================
-// USDA's free DEMO_KEY allows about 30 searches an hour. For more, get a free key at
-// https://fdc.nal.usda.gov/api-key-signup and paste it here.
-const FDC_API_KEY = 'DEMO_KEY';
 const online = { query: '', status: 'idle', groups: [], timer: null, seq: 0, cancelCtl: null, cancel: null };
 
 // Every online request is written to a debug log that the page shows under the results (tap "Debug info"),
 // so problems can be seen on an iPhone without developer tools.
 const debugLog = [];
 function dbg(entry) { debugLog.push({ t: new Date().toLocaleTimeString(), ...entry }); if (debugLog.length > 60) debugLog.shift(); }
-const maskKey = u => u.replace(/(api_key=)[^&]+/i, (m, k) => k + (FDC_API_KEY === 'DEMO_KEY' ? 'DEMO_KEY' : '•••' + FDC_API_KEY.slice(-4)));
+const maskKey = u => u.replace(/(api_key=)[^&]+/i, '$1•••');
 class SearchError extends Error {}
 // fetch JSON with a time limit, logging URL, status, timing, content type, start of the response, or the error
 async function fetchJson(source, url, { timeout = 12000, attempt = 1, cancel = online.cancel } = {}) {
@@ -1062,26 +1060,6 @@ async function fetchJsonRetry(source, url) {
   }
 }
 
-async function searchUSDA(q) {
-  // dataType is a list: each name encoded on its own, joined by plain commas (an encoded comma gives HTTP 400)
-  // (no "Survey (FNDDS)": USDA's server sometimes rejects the brackets with HTTP 400)
-  const types = ['Foundation', 'SR Legacy'].map(encodeURIComponent).join(',');
-  const base = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${FDC_API_KEY}&query=${encodeURIComponent(q)}&pageSize=15`;
-  let j;
-  try { j = await fetchJsonRetry('USDA', `${base}&dataType=${types}`); }
-  catch (err) {
-    // HTTP 400 = USDA didn't like the request; try once more without the food-type filter
-    if (err.status !== 400) throw new SearchError('USDA search failed: ' + err.message + '.');
-    try { j = await fetchJsonRetry('USDA', base); }
-    catch (err2) { throw new SearchError('USDA search failed: ' + err2.message + '.'); }
-  }
-  return (j.foods || []).map(f => {
-    const n = (...ids) => { for (const id of ids) { const x = (f.foodNutrients || []).find(v => v.nutrientId === id); if (x && x.value != null) return +x.value; } return null; };
-    return { id: 'fdc' + f.fdcId, name: f.description, source: 'USDA FoodData Central', tag: 'USDA',
-      url: `https://fdc.nal.usda.gov/food-details/${f.fdcId}/nutrients`, sq: null,
-      per100: { p: n(1003), f: n(1004), c: n(1005, 1050), fbr: n(1079) ?? 0 } };
-  });
-}
 // Open Food Facts has two search services: the newer search.openfoodfacts.org and the older cgi/search.pl,
 // which often answers 503 when busy. Try the newer one first, then the older one.
 async function searchOFF(q) {
@@ -1138,7 +1116,7 @@ async function runOnlineSearch(q) {
   online.cancelCtl = typeof AbortController === 'function' ? new AbortController() : null;
   online.cancel = online.cancelCtl ? online.cancelCtl.signal : null;
   online.query = q; online.status = 'loading'; online.groups = []; drawOnline();
-  const sources = [['Fast food menus', searchFastFood], ['USDA FoodData Central', searchUSDA], ['Open Food Facts', searchOFF]];
+  const sources = [['Fast food menus', searchFastFood], ['Open Food Facts', searchOFF]];
   if (!restaurants.length) sources.shift();
   dbg({ source: 'Search', note: `“${q}” — sources: ${sources.map(s => s[0]).join(', ')}` });
   const settled = await Promise.allSettled(sources.map(([title, fn]) => {
@@ -1155,7 +1133,7 @@ async function runOnlineSearch(q) {
   });
   // if Open Food Facts is down but something else worked, leave it out quietly (details stay in the debug panel)
   const someResults = online.groups.some(g => g.items && g.items.length);
-  online.allFailed = !online.groups.some(g => !g.error && g.title !== 'Fast food menus');   // both online services failed
+  online.allFailed = !online.groups.some(g => !g.error && g.title !== 'Fast food menus');   // the online service (Open Food Facts) failed
   online.groups = online.groups.filter(g => !(g.error && g.quiet && someResults));
   if (mapReady) updateTable(); else drawOnline();
 }
@@ -1166,7 +1144,6 @@ function debugText() {
     `Page: ${location.protocol}//${location.host}${location.pathname}`,
     `Origin: ${location.origin}   In a frame/preview: ${frame}   Online: ${navigator.onLine}`,
     `Browser: ${navigator.userAgent}`,
-    `USDA key: ${FDC_API_KEY === 'DEMO_KEY' ? 'DEMO_KEY (shared, about 30 searches an hour)' : 'personal key'}`,
   ];
   const lines = debugLog.map(e => [
     `[${e.t}] ${e.source}${e.attempt > 1 ? ` (try ${e.attempt})` : ''}${e.note ? ': ' + e.note : ''}`,
@@ -1229,7 +1206,7 @@ function drawOnline() {
 const onlineFoodCache = new Map();
 function onlineFood(x) {
   if (!onlineFoodCache.has(x.id)) {
-    x.srcLabel = x.source === 'USDA FoodData Central' ? 'USDA' : x.source === 'Open Food Facts' ? 'Open Food Facts' : `Fast food · ${x.source}`;
+    x.srcLabel = x.source === 'Open Food Facts' ? 'Open Food Facts' : `Fast food · ${x.source}`;
     onlineFoodCache.set(x.id, enrich({ name: x.name, category: 'Search results', portion: x.portion || (x.sq ? '1 serving' : '100 g'), pw: x.sq,
       p: x.per100.p, f: x.per100.f, c: x.per100.c, fbr: Math.min(x.per100.fbr || 0, x.per100.c), g: 0, servingOnly: !!x.servingOnly, result: x }));
   }
