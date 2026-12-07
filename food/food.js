@@ -578,13 +578,25 @@ function updateTable() {
     ? ['Food', 'Protein<small>g</small>', 'Fat<small>g</small>', `${showNetCarbs ? 'Net carb' : 'Carbs'}<small>g</small>`, `${showNetCarbs ? 'Net carb' : 'Carbs'}<small>%</small>`]
     : ['Food', 'Protein (g)', 'Fat (g)', `${carbWord} (g)`, `${carbWord} (%)`];
   const dp = narrow ? 1 : 2;
-  const filter = $('filterName').value.trim().toLowerCase();
+  const qRaw = $('filterName').value.trim();
+  const filter = qRaw.toLowerCase();
   let rows = foods.filter(d => d.opacity !== lo_opacity && (!filter || d.name.toLowerCase().includes(filter)));
   rows.sort((a, b) => {
     const va = cellVals(a)[sortState.col], vb = cellVals(b)[sortState.col];
     const cmp = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
     return sortState.asc ? cmp : -cmp;
   });
+  renderOnline(qRaw, rows.length);        // offers / starts the online search, shows its status below the table
+  const sortRows = list => list.sort((a, b) => {
+    const va = cellVals(a)[sortState.col], vb = cellVals(b)[sortState.col];
+    const cmp = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
+    return sortState.asc ? cmp : -cmp;
+  });
+  // online results go in the same table, under the list's own matches (skipping ones already put on the map)
+  const onRows = online.status === 'done' && online.query === qRaw
+    ? sortRows(online.groups.flatMap(g => g.items || []).map(onlineFood)) : [];
+  // a result already put on the map is listed once, as an online row
+  if (onRows.length) { const ids = new Set(onRows.map(d => d.result.id)); rows = rows.filter(d => !d.resultId || !ids.has(d.resultId)); }
   const head = cols.map((c, i) => `<th data-col="${i}">${c}<span class="arrow">${sortState.col === i ? (sortState.asc ? '▲' : '▼') : ''}</span></th>`).join('');
   const body = rows.map(d => {
     const v = cellVals(d);
@@ -592,15 +604,27 @@ function updateTable() {
     const cls = d.opacity === mid_opacity ? 'dim' : (d.name === highlightFood ? 'sel' : '');
     return `<tr class="${cls}" data-name="${esc(d.name)}"><td>${esc(d.name)}${tag}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('');
-  container.innerHTML = `<table class="nutrienttable"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>` +
-    (rows.length ? '' : `<div class="empty">No foods match${filter.length >= 3 ? ' in this list' : ''}.</div>`);
-  renderOnline($('filterName').value.trim(), rows.length);
+  const pin = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11A6.5 6.5 0 0 1 18.5 10c0 4.9-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
+  const onBody = onRows.length ? `<tr class="online-sep"><td colspan="5">Online results</td></tr>` + onRows.map(d => {
+    const v = cellVals(d), x = d.result;
+    const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
+    return `<tr class="online-row"><td><span class="o-name">${esc(d.name)}</span>
+      <span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
+      <button class="map-btn${extraFoods.some(e => e.resultId === x.id) ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${extraFoods.some(e => e.resultId === x.id) ? 'On map' : 'Map'}</button></td>
+      <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
+  }).join('') : '';
+  container.innerHTML = `<table class="nutrienttable"><thead><tr>${head}</tr></thead><tbody>${body}${onBody}</tbody></table>` +
+    (rows.length || onRows.length ? '' : `<div class="empty">No foods match${filter.length >= 3 ? ' in this list' : ''}.</div>`);
+  container.querySelectorAll('.map-btn').forEach(b => b.addEventListener('click', e => {
+    e.stopPropagation();
+    const d = onlineFoodCache.get(b.dataset.oid); if (d) addResultToMap(d.result);
+  }));
   container.querySelectorAll('th').forEach(th => th.addEventListener('click', () => {
     const c = +th.dataset.col;
     sortState = { col: c, asc: sortState.col === c ? !sortState.asc : c === 0 };
     updateTable();
   }));
-  container.querySelectorAll('tbody tr').forEach(tr => tr.addEventListener('click', () => {
+  container.querySelectorAll('tbody tr[data-name]').forEach(tr => tr.addEventListener('click', () => {
     const name = tr.dataset.name;
     highlightFood = highlightFood === name ? null : name;
     updateOpacity(); updateGraphics();
@@ -978,8 +1002,7 @@ function sendToCalculator(P) {
 // USDA's free DEMO_KEY allows about 30 searches an hour. For more, get a free key at
 // https://fdc.nal.usda.gov/api-key-signup and paste it here.
 const FDC_API_KEY = 'DEMO_KEY';
-const online = { query: '', status: 'idle', groups: [], timer: null, seq: 0 };
-const onlineResults = new Map();      // id -> result, for the buttons
+const online = { query: '', status: 'idle', groups: [], timer: null, seq: 0, cancelCtl: null, cancel: null };
 
 // Every online request is written to a debug log that the page shows under the results (tap "Debug info"),
 // so problems can be seen on an iPhone without developer tools.
@@ -988,19 +1011,26 @@ function dbg(entry) { debugLog.push({ t: new Date().toLocaleTimeString(), ...ent
 const maskKey = u => u.replace(/(api_key=)[^&]+/i, (m, k) => k + (FDC_API_KEY === 'DEMO_KEY' ? 'DEMO_KEY' : '•••' + FDC_API_KEY.slice(-4)));
 class SearchError extends Error {}
 // fetch JSON with a time limit, logging URL, status, timing, content type, start of the response, or the error
-async function fetchJson(source, url, { timeout = 12000, attempt = 1 } = {}) {
+async function fetchJson(source, url, { timeout = 12000, attempt = 1, cancel = online.cancel } = {}) {
+  if (cancel && cancel.aborted) throw Object.assign(new SearchError('cancelled'), { cancelled: true });
   const t0 = performance.now();
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-  const timer = ctl && setTimeout(() => ctl.abort(), timeout);
+  let timedOut = false;
+  const timer = ctl && setTimeout(() => { timedOut = true; ctl.abort(); }, timeout);
+  const onCancel = () => ctl && ctl.abort();
+  if (cancel) cancel.addEventListener('abort', onCancel);
   const e = { source, attempt, url: maskKey(url) };
   let res, text;
   try {
-    res = await fetch(url, { signal: ctl ? ctl.signal : undefined, headers: { Accept: 'application/json' } });
+    res = await fetch(url, { signal: ctl ? ctl.signal : undefined });     // no extra headers: keeps it a "simple" CORS request
     e.status = `${res.status} ${res.statusText || ''}`.trim();
     e.type = res.type; e.contentType = res.headers.get('content-type') || '';
     text = await res.text();
     e.bytes = text.length; e.snippet = text.slice(0, 300);
   } catch (err) {
+    if (cancel) cancel.removeEventListener('abort', onCancel);
+    clearTimeout(timer);
+    if (cancel && cancel.aborted && !timedOut) { dbg({ source, note: 'stopped (a newer search started)' }); throw Object.assign(new SearchError('cancelled'), { cancelled: true }); }
     e.ms = Math.round(performance.now() - t0);
     e.error = `${err && err.name || 'Error'}: ${err && err.message || err}` +
       (err && err.name === 'AbortError' ? ` (no answer within ${timeout / 1000} s)` : err && err.name === 'TypeError' ? ' (network blocked, offline, or CORS refused; see notes below)' : '');
@@ -1009,11 +1039,14 @@ async function fetchJson(source, url, { timeout = 12000, attempt = 1 } = {}) {
     x.retry = true; throw x;
   }
   clearTimeout(timer);
+  if (cancel) cancel.removeEventListener('abort', onCancel);
   e.ms = Math.round(performance.now() - t0);
   if (!res.ok) {
     dbg(e);
-    const x = new SearchError(res.status === 429 ? 'too many searches (rate limit); try again later' : `HTTP ${res.status}`);
-    x.status = res.status; x.retry = res.status >= 500 || res.status === 0; throw x;
+    const gated = /users with an Open Food Facts account/i.test(text || '');
+    const x = new SearchError(res.status === 429 ? 'too many searches (rate limit); try again later'
+      : gated ? 'this search now needs an Open Food Facts account' : `HTTP ${res.status}`);
+    x.status = res.status; x.retry = !gated && (res.status >= 500 || res.status === 0); throw x;
   }
   try { const j = JSON.parse(text); dbg({ ...e, snippet: undefined, ok: true }); return j; }
   catch (err) { e.error = 'Answer was not JSON: ' + err.message; dbg(e); throw new SearchError('unexpected answer (not JSON)'); }
@@ -1022,7 +1055,7 @@ async function fetchJson(source, url, { timeout = 12000, attempt = 1 } = {}) {
 async function fetchJsonRetry(source, url) {
   try { return await fetchJson(source, url); }
   catch (err) {
-    if (!err.retry) throw err;
+    if (!err.retry || err.cancelled) throw err;
     await new Promise(r => setTimeout(r, 1200));
     return fetchJson(source, url, { attempt: 2 });
   }
@@ -1053,11 +1086,13 @@ async function searchOFF(q) {
   const fields = 'code,product_name,brands,nutriments,serving_quantity';
   const urls = [
     `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=15&fields=${fields}`,
+    `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=15`,
     `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=15&fields=${fields}`,
   ];
   let j = null, lastErr = null;
   for (const u of urls) {
-    try { j = await fetchJsonRetry('Open Food Facts', u); break; } catch (err) { lastErr = err; }
+    // one try each (no retry): if a service refuses, the next one is asked straight away
+    try { j = await fetchJson('Open Food Facts', u); break; } catch (err) { lastErr = err; if (err.cancelled) throw err; }
   }
   if (!j) { const x = new SearchError('Open Food Facts search failed: ' + (lastErr ? lastErr.message : 'unknown') + '.'); x.quiet = true; throw x; }
   const list = j.hits || j.products || [];
@@ -1095,6 +1130,10 @@ function carbPct(x) {
 }
 async function runOnlineSearch(q) {
   const seq = ++online.seq;
+  // stop the requests of a search that is still running (e.g. "brocoli" when "broccoli" is typed next)
+  if (online.cancelCtl) online.cancelCtl.abort();
+  online.cancelCtl = typeof AbortController === 'function' ? new AbortController() : null;
+  online.cancel = online.cancelCtl ? online.cancelCtl.signal : null;
   online.query = q; online.status = 'loading'; online.groups = []; drawOnline();
   const sources = [['Fast food menus', searchFastFood], ['USDA FoodData Central', searchUSDA], ['Open Food Facts', searchOFF]];
   if (!restaurants.length) sources.shift();
@@ -1115,7 +1154,7 @@ async function runOnlineSearch(q) {
   const someResults = online.groups.some(g => g.items && g.items.length);
   online.allFailed = !online.groups.some(g => !g.error && g.title !== 'Fast food menus');   // both online services failed
   online.groups = online.groups.filter(g => !(g.error && g.quiet && someResults));
-  drawOnline();
+  if (mapReady) updateTable(); else drawOnline();
 }
 function debugText() {
   let frame = 'no';
@@ -1147,6 +1186,7 @@ function renderOnline(q, matches) {
   clearTimeout(online.timer);
   if (q.length < 3) { online.query = ''; online.status = 'idle'; box.innerHTML = ''; return; }
   if (q !== online.query) {
+    if (online.cancelCtl) online.cancelCtl.abort();      // the text changed: stop any search still running
     online.query = q; online.status = 'idle'; online.groups = []; online.seq++;
     if (!matches) online.timer = setTimeout(() => runOnlineSearch(q), 700);
   }
@@ -1164,34 +1204,29 @@ function drawOnline() {
     return;
   }
   if (online.status === 'loading') { box.innerHTML = `<div class="online-head">Searching online for “${esc(q)}”…</div>`; return; }
-  onlineResults.clear();
-  const groups = online.groups.map(g => {
-    if (g.error) return `<div class="online-group"><h3>${esc(g.title)}</h3><div class="online-note">${esc(g.error)}</div></div>`;
-    if (!g.items.length) return `<div class="online-group"><h3>${esc(g.title)}</h3><div class="online-note">No matches.</div></div>`;
-    return `<div class="online-group"><h3>${esc(g.title)} <span class="n">${g.items.length}</span></h3><ul>` + g.items.map(x => {
-      onlineResults.set(x.id, x);
-      const pc = carbPct(x), u = x.servingOnly ? 'per serving' : 'per 100 g';
-      const fmt = v => (Math.round(v * 10) / 10).toString();
-      return `<li><div class="o-main"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>
-        <span class="o-sub">${g.title === 'Fast food menus' ? esc(x.tag) + ' · ' : ''}P ${fmt(x.per100.p)} · F ${fmt(x.per100.f)} · C ${fmt(x.per100.c)} g ${u}</span></div>
-        <span class="o-pct" style="color:${colorScale(pc)}">${pc.toFixed(0)}%<small>carbs</small></span>
-        <span class="o-btns"><button class="btn sm" type="button" data-act="map" data-id="${esc(x.id)}" title="Add to the map">Map</button>
-        <button class="btn sm" type="button" data-act="calc" data-id="${esc(x.id)}" title="Open in the calculator">Calc</button></span></li>`;
-    }).join('') + '</ul></div>';
-  }).join('');
+  // results themselves are rows in the table above; here only problems, "nothing found", and the debug panel
+  const found = online.groups.reduce((n, g) => n + (g.items ? g.items.length : 0), 0);
+  const groups = online.groups.filter(g => g.error).map(g => `<div class="online-note">${esc(g.error)}</div>`).join('') +
+    (found ? `<div class="online-note">${found} online result${found === 1 ? '' : 's'} added to the table above. Tap Map to show one on the map.</div>`
+           : '<div class="online-note">No online matches.</div>');
   const debug = `<details class="online-debug"${online.allFailed ? ' open' : ''}><summary>Debug info (tap to show)</summary>
     <pre id="debugText">${esc(debugText())}</pre><button class="btn sm" type="button" id="debugCopy">Copy</button></details>`;
-  box.innerHTML = `<div class="online-head">Online results for “${esc(q)}”</div>${groups}${debug}`;
+  box.innerHTML = `${groups}${debug}`;
   $('debugCopy').addEventListener('click', async () => {
     const t = debugText();
     try { await navigator.clipboard.writeText(t); $('debugCopy').textContent = 'Copied'; }
     catch (_) { const r = document.createRange(); r.selectNodeContents($('debugText')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); $('debugCopy').textContent = 'Selected: tap Copy'; }
   });
-  box.querySelectorAll('button[data-act]').forEach(b => b.addEventListener('click', () => {
-    const x = onlineResults.get(b.dataset.id); if (!x) return;
-    if (b.dataset.act === 'calc') sendToCalculator({ name: x.name, sq: x.sq, per100: x.per100, code: x.code, source: x.source, perServing: !!x.servingOnly });
-    else addResultToMap(x);
-  }));
+}
+// an online result as a food row (same columns as the list); kept so the numbers are worked out once
+const onlineFoodCache = new Map();
+function onlineFood(x) {
+  if (!onlineFoodCache.has(x.id)) {
+    x.srcLabel = x.source === 'USDA FoodData Central' ? 'USDA' : x.source === 'Open Food Facts' ? 'Open Food Facts' : `Fast food · ${x.source}`;
+    onlineFoodCache.set(x.id, enrich({ name: x.name, category: 'Search results', portion: x.portion || (x.sq ? '1 serving' : '100 g'), pw: x.sq,
+      p: x.per100.p, f: x.per100.f, c: x.per100.c, fbr: Math.min(x.per100.fbr || 0, x.per100.c), g: 0, servingOnly: !!x.servingOnly, result: x }));
+  }
+  return onlineFoodCache.get(x.id);
 }
 function addResultToMap(x) {
   let d = extraFoods.find(e => e.resultId === x.id);
@@ -1201,7 +1236,7 @@ function addResultToMap(x) {
       servingOnly: !!x.servingOnly, source: x.source, resultId: x.id });
     extraFoods.push(d);
   }
-  showCategory = 'Search results'; highlightFood = d.name;
+  highlightFood = d.name;                      // keep the chosen category; the highlighted food always shows
   setFoods(); renderCategoryButtons(); updateOpacity(); updateBubbleChart(); updateTable();
   $('chart').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
