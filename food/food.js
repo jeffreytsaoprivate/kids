@@ -1029,10 +1029,17 @@ async function fetchJsonRetry(source, url) {
 }
 
 async function searchUSDA(q) {
-  const types = encodeURIComponent('Foundation,SR Legacy,Survey (FNDDS)');
+  // dataType is a list: each name encoded on its own, joined by plain commas (an encoded comma gives HTTP 400)
+  const types = ['Foundation', 'SR Legacy', 'Survey (FNDDS)'].map(encodeURIComponent).join(',');
+  const base = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${FDC_API_KEY}&query=${encodeURIComponent(q)}&pageSize=15`;
   let j;
-  try { j = await fetchJsonRetry('USDA', `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${FDC_API_KEY}&query=${encodeURIComponent(q)}&pageSize=15&dataType=${types}`); }
-  catch (err) { throw new SearchError('USDA search failed: ' + err.message + '.'); }
+  try { j = await fetchJsonRetry('USDA', `${base}&dataType=${types}`); }
+  catch (err) {
+    // HTTP 400 = USDA didn't like the request; try once more without the food-type filter
+    if (err.status !== 400) throw new SearchError('USDA search failed: ' + err.message + '.');
+    try { j = await fetchJsonRetry('USDA', base); }
+    catch (err2) { throw new SearchError('USDA search failed: ' + err2.message + '.'); }
+  }
   return (j.foods || []).map(f => {
     const n = (...ids) => { for (const id of ids) { const x = (f.foodNutrients || []).find(v => v.nutrientId === id); if (x && x.value != null) return +x.value; } return null; };
     return { id: 'fdc' + f.fdcId, name: f.description, source: 'USDA FoodData Central', tag: 'USDA',
@@ -1172,7 +1179,7 @@ function drawOnline() {
         <button class="btn sm" type="button" data-act="calc" data-id="${esc(x.id)}" title="Open in the calculator">Calc</button></span></li>`;
     }).join('') + '</ul></div>';
   }).join('');
-  const debug = `<details class="online-debug"${online.allFailed ? ' open' : ''}><summary>Debug info</summary>
+  const debug = `<details class="online-debug"${online.allFailed ? ' open' : ''}><summary>Debug info (tap to show)</summary>
     <pre id="debugText">${esc(debugText())}</pre><button class="btn sm" type="button" id="debugCopy">Copy</button></details>`;
   box.innerHTML = `<div class="online-head">Online results for “${esc(q)}”</div>${groups}${debug}`;
   $('debugCopy').addEventListener('click', async () => {
