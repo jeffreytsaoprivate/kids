@@ -459,6 +459,9 @@ input[type=number] { -moz-appearance: textfield; }
   .result-actions > * { flex: 1 1 auto; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.mini-gear { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 26px; height: 26px; margin-left: 4px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
+.mini-gear:hover { background: var(--fill); color: var(--accent); }
+.mini-gear svg { width: 15px; height: 15px; }
 </style>
 </head>
 <body>
@@ -549,7 +552,8 @@ input[type=number] { -moz-appearance: textfield; }
 
         <div class="toast calc-toast hidden" id="calcToast"></div>
 
-        <div class="footnote"><a id="guidelineLink" href="https://doi.org/10.1016/j.ymgme.2021.03.004" target="_blank" rel="noopener">Guideline</a> <span id="guidelineText">is to limit carb % to 25% or under.</span></div>
+        <div class="footnote"><a id="guidelineLink" href="https://doi.org/10.1016/j.ymgme.2021.03.004" target="_blank" rel="noopener">Guideline</a> <span id="guidelineText">is to limit carb % to 25% or under.</span>
+          <button class="mini-gear" id="guidelineSettings" type="button" aria-label="Change the guideline in Settings" title="Change the guideline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
       </div>
     </div>
   </section>

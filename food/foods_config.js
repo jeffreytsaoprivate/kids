@@ -1594,6 +1594,7 @@ const sheet = $('settingsSheet');
 const openSettings = () => { hideTooltip(); sheet.classList.remove('hidden'); $('settingsDone').focus(); };
 const closeSettings = () => { sheet.classList.add('hidden'); $('settingsBtn').focus(); };
 $('settingsBtn').addEventListener('click', openSettings);
+$('guidelineSettings').addEventListener('click', openSettings);   // small gear beside the guideline line (Calculator)
 $('settingsDone').addEventListener('click', closeSettings);
 sheet.addEventListener('click', e => { if (e.target === sheet) closeSettings(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.classList.contains('hidden')) closeSettings(); });
