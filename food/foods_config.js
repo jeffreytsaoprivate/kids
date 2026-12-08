@@ -35,7 +35,7 @@ const FB_VERSION = "10.14.1";
 const FOOD_API_URL = "";
 // Google accounts that may change or delete any saved food (yours). After you sign in, Settings shows your account id:
 // paste it here AND in firestore.rules (isAdmin). Everyone else can only change the foods they added themselves.
-const ADMIN_UIDS = [];
+const ADMIN_UIDS = ['cT7yAN2LlwgRVdmx53zofh3wq3d2'];
 
 const CATEGORIES = ['Beverages', 'Carbs and flours', 'Condiments', 'Dairy food and eggs', 'Fruits', 'Meats', 'Mixed dishes', 'Nuts and beans', 'Oils and butters', 'Seafood', 'Sweets', 'Vegetables'];
 const CATEGORY_COLORS = {
