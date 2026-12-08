@@ -20,9 +20,9 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
-const REPO = 'jeffreytsaoprivate/kids';   // owner/name on GitHub
+const REPO = 'jeffreytsao/food';          // owner/name on GitHub (moved from jeffreytsaoprivate/kids, folder food, Dec 2026)
 const BRANCH = 'main';
-const FOLDER = 'food';                    // the folder inside the repository that holds the app ('' = the whole repository)
+const FOLDER = '';                        // the folder inside the repository that holds the app ('' = the whole repository)
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const KEEP = [/^foods\.js$/, /^fastfood-state\.json$/, /^off-pool\.json$/, /^usda-cache\//, /^node_modules\//,
@@ -68,6 +68,8 @@ async function main() {
     let old = null;
     try { old = await fs.readFile(dest); } catch { /* new file */ }
     if (old && old.equals(f.data)) { same++; continue; }
+    // never replace the app with a page that only forwards to another address (the old kids/food/index.html is one)
+    if (/\.html?$/i.test(f.rel) && /http-equiv=["']?refresh/i.test(f.data.toString('utf8', 0, 2000))) { console.log(`skipped  ${f.rel} (only a redirect page)`); continue; }
     console.log(`${old ? 'updated' : 'new    '}  ${f.rel}`);
     if (f.rel === 'package.json') pkgChanged = true;
     if (dryRun) { old ? updated++ : added++; continue; }
