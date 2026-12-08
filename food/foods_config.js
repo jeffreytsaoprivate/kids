@@ -607,6 +607,7 @@ let foodsLoaded = null;
 let mapReady = false;
 let showPerServing = true, showNetCarbs = true, showShapeMap = 'triangle';
 let highlightFood = null, showCategory = 'Show all';
+let scrollToPicked = false;   // set when a circle is clicked, so the table scrolls to its row
 let sortState = { col: 0, asc: true };
 const lo_opacity = 0.05, mid_opacity = 0.2;
 const width = 700, height = 600;
@@ -935,7 +936,8 @@ function updateTable() {
   const dp = narrow ? 1 : 2;
   const qRaw = $('filterName').value.trim();
   const filter = qRaw.toLowerCase();
-  let rows = foods.filter(d => d.opacity !== lo_opacity && (!filter || d.name.toLowerCase().includes(filter)));
+  // the food picked on the map always gets a row, even when the search text doesn't match it
+  let rows = foods.filter(d => d.opacity !== lo_opacity && (!filter || d.name.toLowerCase().includes(filter) || d.name === highlightFood));
   rows.sort((a, b) => {
     const va = cellVals(a)[sortState.col], vb = cellVals(b)[sortState.col];
     const cmp = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
@@ -986,10 +988,14 @@ function updateTable() {
     ? sortRows(online.groups.flatMap(g => g.items || []).map(onlineFood)) : [];
   // a result already put on the map is listed once, as an online row
   if (onRows.length) { const ids = new Set(onRows.map(d => d.result.id)); rows = rows.filter(d => !d.resultId || !ids.has(d.resultId)); }
+  const selPicked = highlightFood != null && foods.find(d => d.name === highlightFood), selResult = selPicked && selPicked.resultId;
   const head = cols.map((c, i) => `<th data-col="${i}">${c}<span class="arrow">${sortState.col === i ? (sortState.asc ? '▲' : '▼') : ''}</span></th>`).join('');
   // long lists: draw the first rows only (drawing thousands of rows is slow on phones); searching narrows the list
   const ROW_CAP = 400, total = rows.length;
-  if (rows.length > ROW_CAP) rows = rows.slice(0, ROW_CAP);
+  if (rows.length > ROW_CAP) {
+    const selRow = rows.findIndex(d => d.name === highlightFood);
+    rows = selRow >= ROW_CAP ? [...rows.slice(0, ROW_CAP - 1), rows[selRow]] : rows.slice(0, ROW_CAP);
+  }
   const capRow = total > ROW_CAP ? `<tr class="online-sep"><td colspan="5">Showing ${ROW_CAP} of ${total.toLocaleString()} foods. Search or pick a category to see the rest.</td></tr>` : '';
   const body = rows.map(d => {
     const v = cellVals(d);
@@ -1003,7 +1009,7 @@ function updateTable() {
     const v = cellVals(d), x = d.result;
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
     const on = extraFoods.some(e => e.resultId === x.id);
-    return `<tr class="online-row"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}</span>
+    return `<tr class="online-row${selResult && x.id === selResult ? ' sel' : ''}"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}</span>
       ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>${recatBtn(x.okey, x.name, x.category)}
       <button class="map-btn${on ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${on ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
@@ -1014,7 +1020,7 @@ function updateTable() {
   const onBody = onRows.length ? `<tr class="online-sep"><td colspan="5">From restaurant menus</td></tr>` + onRows.map(d => {
     const v = cellVals(d), x = d.result;
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
-    return `<tr class="online-row"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}</span>
+    return `<tr class="online-row${selResult && x.id === selResult ? ' sel' : ''}"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}</span>
       ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
       <button class="map-btn${extraFoods.some(e => e.resultId === x.id) ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${extraFoods.some(e => e.resultId === x.id) ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
@@ -1036,6 +1042,7 @@ function updateTable() {
     highlightFood = highlightFood === name ? null : name;
     updateOpacity(); updateGraphics();
   }));
+  showPickedRow();
 }
 $('filterName').addEventListener('input', () => mapReady && updateTable());
 $('filterNameCancel').addEventListener('click', () => { $('filterName').value = ''; mapReady && updateTable(); });
@@ -1080,8 +1087,19 @@ window.addEventListener('resize', () => {
 function pickFood(event, d) {
   showTooltip(event, d);
   if (highlightFood === d.name) highlightFood = null;
-  else if (highlightFood == null || d.category === showCategory || showCategory === 'Show all') highlightFood = d.name;
+  else if (highlightFood == null || d.category === showCategory || showCategory === 'Show all') { highlightFood = d.name; scrollToPicked = true; }
   updateOpacity(); updateGraphics();
+}
+// after a circle is clicked: scroll the table (inside its own box, so the page and the map stay put) to the food's row and flash it
+function showPickedRow() {
+  if (!scrollToPicked) return;
+  scrollToPicked = false;
+  const box = $('table-container'), tr = box.querySelector('tbody tr.sel');
+  if (!tr) return;
+  const head = box.querySelector('thead'), headH = head ? head.offsetHeight : 0;
+  const top = tr.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+  box.scrollTo({ top: Math.max(0, top - headH - 8), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  tr.classList.add('flash');
 }
 function showHelpInfo(event) {
   tooltip.html(TT_CLOSE + '<ul><li>PFC is an abbreviation for the key macronutrients: <b><u>P</u></b>rotein, <b><u>F</u></b>at, and <b><u>C</u></b>arbohydrates</li>'

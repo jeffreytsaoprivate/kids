@@ -224,6 +224,9 @@ input[type=number] { -moz-appearance: textfield; }
 @media (hover: hover) { .nutrienttable tbody tr:hover { background: var(--fill); } }
 .nutrienttable tbody tr.dim td { color: #b8b8bc !important; }
 .nutrienttable tbody tr.sel { background: var(--accent-tint); }
+.nutrienttable tbody tr.sel.flash { animation: rowflash 1.2s ease-out; }
+@keyframes rowflash { 0%, 30% { background: #bfe6d2; } 100% { background: var(--accent-tint); } }
+@media (prefers-reduced-motion: reduce) { .nutrienttable tbody tr.sel.flash { animation: none; } }
 .src-tag { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 100px; background: var(--fill); color: var(--muted); margin-left: 6px; white-space: nowrap; }
 .empty { padding: 40px 10px; text-align: center; color: var(--muted); font-size: 15px; }
 /* fast food restaurant picker (under the category buttons) */
