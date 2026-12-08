@@ -32,7 +32,7 @@ const FB_VERSION = "10.14.1";
 // Paste your Cloudflare address here, e.g. "https://pfc-foods.yourname.workers.dev".
 // Empty: the page loads the whole foods.js (next to this page) instead, which is slower.
 // =====================================================================
-const FOOD_API_URL = "";
+const FOOD_API_URL = "https://pfc-foods.qxzvry.workers.dev";
 // Google accounts that may change or delete any saved food (yours). After you sign in, Settings shows your account id:
 // paste it here AND in firestore.rules (isAdmin). Everyone else can only change the foods they added themselves.
 const ADMIN_UIDS = ['cT7yAN2LlwgRVdmx53zofh3wq3d2'];
