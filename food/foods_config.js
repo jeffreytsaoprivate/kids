@@ -840,7 +840,7 @@ function updateTable() {
     const cmp = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
     return sortState.asc ? cmp : -cmp;
   });
-  // "Common foods" mode: a search also shows matches from the full USDA list (loaded the first time it's needed)
+  // "Basic foods" mode: a search also shows matches from the full USDA list (loaded the first time it's needed)
   // with Cloudflare (FOOD_API_URL): one lookup finds USDA, Open Food Facts and restaurant foods
   const apiRows = foodApi.on && filter.length >= 3 ? apiRowsFor(filter) : null;
   const usdaOf = r => onlineFood({ id: 'usda:' + r.id, name: r.n, vendor: brandInName(r.n), source: 'USDA FoodData Central', category: r.k,
@@ -1568,7 +1568,7 @@ $('guidelineOptions').innerHTML = Object.entries(GUIDELINES).map(([k, G]) => `
       ${G.note ? `<span class="opt-note">${G.note}</span>` : ''}</span>
   </label>`).join('');
 const FOOD_LISTS = {
-  common: { title: 'Common foods', sub: () => `${(window.FOOD_DATA || []).length || baseFoods.length || 283} everyday foods. The table’s search still finds the full USDA list.` },
+  common: { title: 'Basic foods', sub: () => `${(window.FOOD_DATA || []).length || baseFoods.length || 283} everyday foods. The table’s search still finds the full USDA list.` },
   all: { title: 'All USDA foods', sub: () => `About ${((window.USDA_FOODS || []).length || 8300).toLocaleString()} more foods from the USDA database, sorted into the same categories. The map gets busier and a bit slower on phones.` },
 };
 $('foodListOptions').innerHTML = Object.entries(FOOD_LISTS).map(([k, L]) => `
