@@ -391,7 +391,7 @@ function tabFromUrl() {
 const TAB_TITLES = { calc: 'PFC calculator', map: 'Food map', scan: 'Food barcode scanner' };
 const TAB_SUBTITLES = {
   calc: 'Determines protein, fat, and carb percentages',
-  map: 'See protein, fat, and carb of common foods',
+  map: 'See protein, fat, and carbs of food items',
   scan: 'Scan a food barcode to get protein, fat, and carb',
 };
 // some file viewers (e.g. previews inside other apps) block changing the URL; never let that stop the page
