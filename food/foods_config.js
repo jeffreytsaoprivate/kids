@@ -89,6 +89,18 @@ function statusHtml(carbsPercent) {
 
 const $ = id => document.getElementById(id);
 const num = v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
+// The vendor (restaurant or brand) of a food, shown in small text under its name. USDA names carry brands in capitals,
+// e.g. "Cereals ready-to-eat, KELLOGG, KELLOGG'S RAISIN BRAN" or "McDONALD'S, BIG MAC".
+function brandInName(name) {
+  for (const part of String(name || '').split(',').map(x => x.trim())) {
+    const letters = part.replace(/[^A-Za-z]/g, '');
+    if (letters.length >= 3 && letters.replace(/[^A-Z]/g, '').length / letters.length >= 0.75 && !/^(NFS|NS|USDA|UPC|RTE|RTD)$/.test(letters)) return part;
+  }
+  return '';
+}
+const vendorOf = d => (d && (d.vendor || brandInName(d.name))) || '';
+const vendorHtml = v => v ? `<span class="vendor">${esc(v)}</span>` : '';
+const itemUrl = u => /^https?:\/\//.test(u || '') ? u : `https://fastfoodnutrition.org${u || ''}`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ---------- Firebase store ----------
@@ -414,7 +426,7 @@ window.addEventListener('hashchange', () => showTab(tabFromUrl()));
 // =====================================================================
 const calc = {
   fat: $('fat'), carbs: $('carbs'), fiber: $('fiber'), protein: $('protein'),
-  name: $('foodName'), category: $('foodCategory'), basis: $('foodBasis'), serving: $('servingGrams'),
+  name: $('foodName'), vendor: $('foodVendor'), category: $('foodCategory'), basis: $('foodBasis'), serving: $('servingGrams'),
   save: $('saveButton'),
 };
 let isNetCarbs = false;
@@ -470,6 +482,7 @@ calc.save.addEventListener('click', async () => {
   }
   const food = {
     name, category: calc.category.value,
+    ...(calc.vendor.value.trim() ? { vendor: calc.vendor.value.trim() } : {}),
     portion: calc.basis.value === 'serving' ? '1 serving' : (pw ? '1 serving' : '100 g'),
     pw, p: +p.toFixed(4), f: +f.toFixed(4), c: +c.toFixed(4), fbr: +fbr.toFixed(4), g: 0,
     // entered per serving with no weight: values are per serving, pw unknown
@@ -628,7 +641,7 @@ setLabels();
 function fastFoodRow(it, restaurantName) {
   const w = +it.w > 0 ? +it.w : null, k = w ? 100 / w : 1;
   return { name: it.n, category: 'Fast food', portion: it.s || '1 serving', pw: w, p: num(it.p) * k, f: num(it.f) * k, c: num(it.c) * k,
-    fbr: Math.min(num(it.fb), num(it.c)) * k, g: 0, servingOnly: !w, source: restaurantName, section: it.k || '' };
+    fbr: Math.min(num(it.fb), num(it.c)) * k, g: 0, servingOnly: !w, source: restaurantName, vendor: restaurantName, section: it.k || '', note: it.note || '' };
 }
 async function loadRestaurant(id) {
   if (!ffCache[id]) {
@@ -646,6 +659,19 @@ async function selectCategory(cat) {
   }
   setFoods(); renderCategoryButtons(); updateOpacity(); updateGraphics();
 }
+// Mixed dishes are drawn as a little color wheel (a mix of everything), on the buttons and on the map
+const WHEEL = ['#e5484d', '#ff9f0a', '#f5cc2a', '#34c759', '#4c8df6', '#8e5bd6'];
+const COLOR_WHEEL_CSS = `conic-gradient(${WHEEL.join(', ')}, ${WHEEL[0]})`;
+const fillOf = d => d.category === 'Mixed dishes' ? 'url(#mixedWheel)' : d.color;
+function addWheelPattern() {
+  const pat = svg.append('defs').append('pattern').attr('id', 'mixedWheel')
+    .attr('patternUnits', 'objectBoundingBox').attr('patternContentUnits', 'objectBoundingBox').attr('width', 1).attr('height', 1);
+  WHEEL.forEach((c, i) => {
+    const a0 = (i / WHEEL.length) * 2 * Math.PI - Math.PI / 2, a1 = ((i + 1) / WHEEL.length) * 2 * Math.PI - Math.PI / 2;
+    pat.append('path').attr('fill', c)
+      .attr('d', `M0.5,0.5 L${0.5 + 0.5 * Math.cos(a0)},${0.5 + 0.5 * Math.sin(a0)} A0.5,0.5 0 0 1 ${0.5 + 0.5 * Math.cos(a1)},${0.5 + 0.5 * Math.sin(a1)} Z`);
+  });
+}
 function renderCategoryButtons(loading = false) {
   const box = $('category-container');
   const counts = d3.rollup(foods, v => v.length, d => d.category);
@@ -654,12 +680,12 @@ function renderCategoryButtons(loading = false) {
   if (counts.get('Search results') || showCategory === 'Search results') cats.push('Search results');
   const ffTotal = d3.sum(restaurants, r => r.count || 0);
   box.innerHTML = '';
-  [['Show all', 'conic-gradient(#e5484d, #ff9f0a, #f5cc2a, #34c759, #4c8df6, #a2673f, #e5484d)'], ...cats.map(c => [c, CATEGORY_COLORS[c][0]])].forEach(([cat, bg]) => {
+  [['Show all', 'transparent'], ...cats.map(c => [c, c === 'Mixed dishes' ? COLOR_WHEEL_CSS : CATEGORY_COLORS[c][0]])].forEach(([cat, bg]) => {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'category-button' + (cat === showCategory ? ' checked' : '');
     b.dataset.cat = cat;
     const n = cat === 'Show all' ? foods.length - (showCategory === 'Fast food' ? ffFoods.length : 0) : cat === 'Fast food' ? ffTotal : (counts.get(cat) || 0);
-    b.innerHTML = `<span class="cat-dot" style="background:${bg}"></span><span class="cat-name">${esc(cat)}</span><span class="n">${n}</span>`;
+    b.innerHTML = `<span class="cat-dot${cat === 'Show all' ? ' all' : ''}" style="background:${bg}"></span><span class="cat-name">${esc(cat)}</span><span class="n">${n}</span>`;
     b.addEventListener('click', () => selectCategory(showCategory === cat ? 'Show all' : cat));
     box.appendChild(b);
   });
@@ -704,6 +730,7 @@ function updateBubbleChart() {
   const radiusScale = d3.scaleSqrt().domain([0, d3.max(foods, sizeOf) || 1]).range([2 * Math.min(shrink, 1.6), 20]);
   const line = d3.line().x(d => xScale(d.x)).y(d => yScale(d.y));
   svg.selectAll('*').remove();
+  addWheelPattern();
 
   let boundary;
   if (showShapeMap === 'triangle') boundary = [{ x: ax1, y: ay1 }, { x: ax2, y: ay2 }, { x: -ax2, y: ay2 }, { x: ax1, y: ay1 }];
@@ -765,7 +792,7 @@ function updateBubbleChart() {
   svg.selectAll('circle.food').data(ordered).enter().append('circle').attr('class', 'food')
     .attr('cx', d => xScale(pos(d)[0])).attr('cy', d => yScale(pos(d)[1]))
     .attr('r', d => radiusScale(sizeOf(d)))
-    .attr('opacity', d => d.opacity).attr('fill', d => d.color)
+    .attr('opacity', d => d.opacity).attr('fill', fillOf)
     .attr('stroke', d => d.opacity === 1 ? 'rgba(0,0,0,0.35)' : 'none').attr('stroke-width', 0.8)
     .style('cursor', d => d.opacity >= mid_opacity ? 'pointer' : 'default')
     .on('mouseover mousemove', (e, d) => { if (d.opacity === 1) showTooltip(e, d); })
@@ -816,10 +843,10 @@ function updateTable() {
   // "Common foods" mode: a search also shows matches from the full USDA list (loaded the first time it's needed)
   // with Cloudflare (FOOD_API_URL): one lookup finds USDA, Open Food Facts and restaurant foods
   const apiRows = foodApi.on && filter.length >= 3 ? apiRowsFor(filter) : null;
-  const usdaOf = r => onlineFood({ id: 'usda:' + r.id, name: r.n, source: 'USDA FoodData Central', category: r.k,
+  const usdaOf = r => onlineFood({ id: 'usda:' + r.id, name: r.n, vendor: brandInName(r.n), source: 'USDA FoodData Central', category: r.k,
     url: `https://fdc.nal.usda.gov/food-search?query=${encodeURIComponent(r.n)}`, sq: r.w || null, portion: r.w ? r.s : '100 g',
     per100: { p: r.p, f: r.f, c: r.c, fbr: Math.min(r.fb || 0, r.c) } });
-  const offOf = r => onlineFood({ id: 'off:' + r.id, name: r.n + (r.b ? ` (${r.b})` : ''), source: 'Open Food Facts', category: r.k, code: r.id,
+  const offOf = r => onlineFood({ id: 'off:' + r.id, name: r.n, vendor: r.b || '', source: 'Open Food Facts', category: r.k, code: r.id,
     url: `https://world.openfoodfacts.org/product/${encodeURIComponent(r.id)}`, sq: r.w || null,
     per100: { p: r.p, f: r.f, c: r.c, fbr: r.fb || 0 } });
   let usdaRows = [];
@@ -832,7 +859,7 @@ function updateTable() {
     if (usdaFoods) {
       const words = filter.split(/\s+/).filter(Boolean), have = new Set(rows.map(d => d.name.toLowerCase()));
       usdaRows = usdaFoods.filter(d => words.every(w => d.name.toLowerCase().includes(w)) && !have.has(d.name.toLowerCase()))
-        .slice(0, 80).map(d => onlineFood({ id: 'usda:' + d.usdaId, name: d.name, source: 'USDA FoodData Central', category: d.category,
+        .slice(0, 80).map(d => onlineFood({ id: 'usda:' + d.usdaId, name: d.name, vendor: brandInName(d.name), source: 'USDA FoodData Central', category: d.category,
           url: `https://fdc.nal.usda.gov/food-search?query=${encodeURIComponent(d.name)}`, sq: d.pwKnown ? d.pw : null, portion: d.portion,
           per100: { p: d.p, f: d.f, c: d.c, fbr: d.fbr } }));
     } else ensureUSDA().then(() => { if (mapReady) updateTable(); }, err => console.warn(err));
@@ -865,9 +892,10 @@ function updateTable() {
   const capRow = total > ROW_CAP ? `<tr class="online-sep"><td colspan="5">Showing ${ROW_CAP} of ${total.toLocaleString()} foods. Search or pick a category to see the rest.</td></tr>` : '';
   const body = rows.map(d => {
     const v = cellVals(d);
-    const tag = d.source && d.source !== 'USDA FoodData Central' ? `<span class="src-tag">${d.source === 'Open Food Facts' ? 'scanned' : esc(d.source)}</span>` : '';
+    const vendor = vendorOf(d);
+    const tag = d.source && d.source !== 'USDA FoodData Central' && d.source !== vendor && d.source !== 'manual' ? `<span class="src-tag">${d.source === 'Open Food Facts' ? 'scanned' : esc(d.source)}</span>` : '';
     const cls = d.opacity === mid_opacity ? 'dim' : (d.name === highlightFood ? 'sel' : '');
-    return `<tr class="${cls}" data-name="${esc(d.name)}"><td>${esc(d.name)}${tag}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
+    return `<tr class="${cls}" data-name="${esc(d.name)}"><td><span class="f-name">${esc(d.name)}${tag}</span>${vendorHtml(vendor && d.section ? `${vendor} · ${d.section}` : vendor)}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('');
   const pin = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11A6.5 6.5 0 0 1 18.5 10c0 4.9-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
   const extraRow = d => {
@@ -875,7 +903,7 @@ function updateTable() {
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
     const on = extraFoods.some(e => e.resultId === x.id);
     return `<tr class="online-row"><td><span class="o-name">${esc(d.name)}</span>
-      <span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
+      ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
       <button class="map-btn${on ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${on ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   };
@@ -886,7 +914,7 @@ function updateTable() {
     const v = cellVals(d), x = d.result;
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
     return `<tr class="online-row"><td><span class="o-name">${esc(d.name)}</span>
-      <span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
+      ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
       <button class="map-btn${extraFoods.some(e => e.resultId === x.id) ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${extraFoods.some(e => e.resultId === x.id) ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('') : '';
@@ -921,8 +949,8 @@ function showTooltip(event, d) {
   const servHdr = d.pwKnown ? `Per serving<br><span style="font-weight:400">(${esc(d.portion)}, ${d.pw.toFixed(1)}g)</span>` : 'Per serving<br><span style="font-weight:400">(weight unknown)</span>';
   const per100 = v => d.pwKnown || !d.servingOnly ? v.toFixed(2) + 'g' : '—';
   tooltip.html(`${TT_CLOSE}<table>
-<tr><td colspan=5><strong>${esc(d.name)}</strong></td></tr>
-<tr><td colspan=5 style="color:#8a8a8e;padding-bottom:6px">${esc(d.category)}${d.source && d.source !== 'USDA FoodData Central' ? ' · ' + esc(d.source) : ''}${d.barcode ? ' · ' + esc(d.barcode) : ''}${d.createdBy && d.createdBy.name ? ' · added by ' + esc(d.createdBy.name) : ''}</td></tr>
+<tr><td colspan=5><strong>${esc(d.name)}</strong>${vendorOf(d) ? `<br><span class="vendor">${esc(vendorOf(d))}</span>` : ''}</td></tr>
+<tr><td colspan=5 style="color:#8a8a8e;padding-bottom:6px">${esc(d.category)}${d.source && d.source !== 'USDA FoodData Central' && d.source !== vendorOf(d) ? ' · ' + esc(d.source) : ''}${d.note ? ' · ' + esc(d.note) : ''}${d.barcode ? ' · ' + esc(d.barcode) : ''}${d.createdBy && d.createdBy.name ? ' · added by ' + esc(d.createdBy.name) : ''}</td></tr>
 <tr><th></th><th>Per 100g</th><th>${servHdr}</th><th>% kcal</th><th>% net kcal</th></tr>
 <tr><td><b>Protein</b></td><td>${per100(d.p)}</td><td>${d.p_serving.toFixed(2)}g</td><td>${d.p_percent.toFixed(1)}%</td><td>${d.p_netpercent.toFixed(1)}%</td></tr>
 <tr><td><b>Fat</b></td><td>${per100(d.f)}</td><td>${d.f_serving.toFixed(2)}g</td><td>${d.f_percent.toFixed(1)}%</td><td>${d.f_netpercent.toFixed(1)}%</td></tr>
@@ -1194,7 +1222,7 @@ function renderProduct(code, pr) {
   const serv = sq ? Object.fromEntries(Object.entries(per100).map(([k, v]) => [k, v == null ? null : v * sq / 100])) : null;
   const name = [pr.brands?.split(',')[0]?.trim(), pr.product_name || pr.generic_name].filter(Boolean).join(' – ') || `Product ${code}`;
   const category = guessCategory(pr.categories_tags);
-  lastProduct = { code, name, per100, sq, category };
+  lastProduct = { code, name, per100, sq, category, vendor: String(pr.brands || '').split(',')[0].trim() };
   const missing = per100.p == null || per100.f == null || per100.c == null;
   const fmt = v => v == null ? '—' : v.toFixed(1) + ' g';
   const row = (cls, sw, label, k) => `<tr class="${cls}"><td><span class="swatch ${sw}"></span>${label}</td><td>${fmt(per100[k])}</td>${serv ? `<td>${fmt(serv[k])}</td>` : ''}</tr>`;
@@ -1248,7 +1276,7 @@ function renderProduct(code, pr) {
     const food = {
       name: P.name, category: P.category, portion: P.sq ? '1 serving' : '100 g', pw: P.sq,
       p: P.per100.p, f: P.per100.f, c: P.per100.c, fbr: Math.min(P.per100.fbr, P.per100.c), g: 0,
-      servingOnly: false, source: 'Open Food Facts', barcode: P.code, createdAt: new Date().toISOString(),
+      servingOnly: false, source: 'Open Food Facts', barcode: P.code, ...(P.vendor ? { vendor: P.vendor } : {}), createdAt: new Date().toISOString(),
     };
     try {
       await ensureFoodsLoaded();
@@ -1266,6 +1294,7 @@ function renderScanStatus() {
 }
 function sendToCalculator(P) {
   calc.name.value = P.name;
+  calc.vendor.value = P.vendor || '';
   if (P.category) calc.category.value = P.category;
   calc.basis.value = P.perServing ? 'serving' : '100g';
   calc.serving.value = P.perServing ? '' : (P.sq || '');
@@ -1383,7 +1412,7 @@ async function searchFastFood(q) {
   if (foodApi.on) {
     return (await foodApi.search(q)).filter(it => it.t === 'f').slice(0, 80).map(it => {
       const w = +it.w > 0 ? +it.w : null, k = w ? 100 / w : 1;
-      return { id: `ff:${it.r}:${it.u || it.n}`, name: it.n, source: it.rn, tag: it.rn, url: `https://fastfoodnutrition.org${it.u || ''}`,
+      return { id: `ff:${it.r}:${it.n}:${it.s || ''}`, name: it.n, source: it.rn, vendor: it.rn, tag: it.rn, url: itemUrl(it.u),
         sq: w, servingOnly: !w, portion: it.s,
         per100: { p: num(it.p) * k, f: num(it.f) * k, c: num(it.c) * k, fbr: Math.min(num(it.fb), num(it.c)) * k } };
     });
@@ -1395,7 +1424,7 @@ async function searchFastFood(q) {
       const hay = (r.name + ' ' + it.n).toLowerCase();
       if (!words.every(w => hay.includes(w))) continue;
       const w = +it.w > 0 ? +it.w : null, k = w ? 100 / w : 1;
-      out.push({ id: `ff:${r.id}:${it.u || it.n}`, name: it.n, source: r.name, tag: r.name, url: `https://fastfoodnutrition.org${it.u || ''}`,
+      out.push({ id: `ff:${r.id}:${it.n}:${it.s || ''}`, name: it.n, source: r.name, vendor: r.name, tag: r.name, url: itemUrl(it.u),
         sq: w, servingOnly: !w, portion: it.s,
         per100: { p: num(it.p) * k, f: num(it.f) * k, c: num(it.c) * k, fbr: Math.min(num(it.fb), num(it.c)) * k } });
       if (out.length >= 40) return out;
@@ -1499,7 +1528,7 @@ function drawOnline() {
 const onlineFoodCache = new Map();
 function onlineFood(x) {
   if (!onlineFoodCache.has(x.id)) {
-    x.srcLabel = x.source === 'USDA FoodData Central' ? `USDA · ${x.category}` : x.source === 'Open Food Facts' && x.category ? `Open Food Facts · ${x.category}` : x.source === 'Open Food Facts' ? 'Open Food Facts' : `Fast food · ${x.source}`;
+    x.srcLabel = x.source === 'USDA FoodData Central' ? `USDA · ${x.category}` : x.source === 'Open Food Facts' && x.category ? `Open Food Facts · ${x.category}` : x.source === 'Open Food Facts' ? 'Open Food Facts' : 'Restaurant menu';
     onlineFoodCache.set(x.id, enrich({ name: x.name, category: 'Search results', portion: x.portion || (x.sq ? '1 serving' : '100 g'), pw: x.sq,
       p: x.per100.p, f: x.per100.f, c: x.per100.c, fbr: Math.min(x.per100.fbr || 0, x.per100.c), g: 0, servingOnly: !!x.servingOnly, result: x }));
   }
@@ -1510,7 +1539,7 @@ function addResultToMap(x) {
   if (!d) {
     d = enrich({ name: x.name, category: x.category || 'Search results', portion: x.portion || (x.sq ? '1 serving' : '100 g'), pw: x.sq,
       p: x.per100.p, f: x.per100.f, c: x.per100.c, fbr: Math.min(x.per100.fbr || 0, x.per100.c), g: 0,
-      servingOnly: !!x.servingOnly, source: x.source, resultId: x.id });
+      servingOnly: !!x.servingOnly, source: x.source, vendor: x.vendor || '', resultId: x.id });
     extraFoods.push(d);
   }
   highlightFood = d.name;                      // keep the chosen category; the highlighted food always shows

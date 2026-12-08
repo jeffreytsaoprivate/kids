@@ -135,7 +135,7 @@ input[type=number] { -moz-appearance: textfield; }
 .calc-wrap { display: flex; justify-content: center; }
 .label { width: 100%; max-width: 560px; padding: 0; overflow: hidden; }
 .food-meta { padding: 18px 20px 16px; display: grid; gap: 10px; border-bottom: 1px solid var(--line); }
-.food-line { display: grid; grid-template-columns: minmax(120px, 1fr) auto auto auto; gap: 8px; align-items: center; }
+.food-line { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(100px, .8fr) auto auto auto; gap: 8px; align-items: center; }
 .food-line #foodName { font-weight: 600; font-size: 16px; }
 .serving-line { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
 .serving-line input { width: 100px; text-align: right; }
@@ -196,6 +196,8 @@ input[type=number] { -moz-appearance: textfield; }
   transition: background .15s;
 }
 .category-button .cat-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
+.category-button .cat-dot.all { box-shadow: inset 0 0 0 2px var(--muted); }
+.vendor { display: block; font-size: 11.5px; color: var(--muted); font-weight: 400; margin-top: 1px; }
 .category-button .cat-name { flex: 1; min-width: 0; }
 .category-button .n { font-size: 13px; color: var(--muted); }
 .category-button.checked { background: var(--accent-tint); color: var(--accent-press); font-weight: 600; }
@@ -393,7 +395,7 @@ input[type=number] { -moz-appearance: textfield; }
   /* calculator */
   .food-meta { padding: 14px 14px 12px; }
   .food-line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .food-line #foodName, .food-line #saveButton { grid-column: 1 / -1; }
+  .food-line #foodName, .food-line #foodVendor, .food-line #saveButton { grid-column: 1 / -1; }
   .food-line #saveButton { order: 5; }
   .serving-line input { width: 110px; }
   .rows { padding: 2px 14px; }
@@ -497,6 +499,7 @@ input[type=number] { -moz-appearance: textfield; }
         <div class="food-meta">
           <div class="food-line">
             <input type="text" id="foodName" placeholder="Food name" autocomplete="off" aria-label="Food name">
+            <input type="text" id="foodVendor" placeholder="Vendor or brand (optional)" autocomplete="off" aria-label="Vendor or brand">
             <select id="foodCategory" aria-label="Category"></select>
             <select id="foodBasis" aria-label="Amounts are">
               <option value="serving" selected>per serving</option>
