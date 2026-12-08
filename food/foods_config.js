@@ -771,10 +771,16 @@ function sizeOf(d) { return showNetCarbs ? (showPerServing ? d.size_serving_net 
 function updateGraphics() { updateBubbleChart(); updateTable(); }
 
 function updateBubbleChart() {
-  const xDom = showShapeMap === 'circle' ? [-R * Math.sin(Math.PI / 3), R * Math.sin(Math.PI / 3)] : [-ax2, ax2];
+  const xDom = showShapeMap === 'circle' ? [-R, R] : [-ax2, ax2];
   const yDom = showShapeMap === 'circle' ? [-R, R] : [ay2, ay1];
+  // circle and triangle use the same scale across and up, so the circle is round and the triangle equilateral;
+  // the drawing is 500 wide and the picture's height follows the shape (the square map fills a 500 x 500 box)
+  const plotW = width - 200, xSpan = xDom[1] - xDom[0], ySpan = yDom[1] - yDom[0];
+  const plotH = showShapeMap === 'square' ? 500 : Math.round(plotW * ySpan / xSpan);
+  const viewH = plotH + 100;
+  svg.attr('viewBox', `0 0 ${width} ${viewH}`);
   const xScale = d3.scaleLinear().domain(xDom).range([100, width - 100]);
-  const yScale = d3.scaleLinear().domain(yDom).range([height - 50, 50]);
+  const yScale = d3.scaleLinear().domain(yDom).range([viewH - 50, 50]);
   // on a phone the 700-wide chart is drawn at ~350px, so enlarge labels and the smallest bubbles to stay readable/tappable
   const shrink = Math.min(1.9, Math.max(1, width / ($('chart').clientWidth || width)));
   const radiusScale = d3.scaleSqrt().domain([0, d3.max(foods, sizeOf) || 1]).range([2 * Math.min(shrink, 1.6), 20]);
