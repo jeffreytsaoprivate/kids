@@ -99,6 +99,31 @@ function brandInName(name) {
   return '';
 }
 const vendorOf = d => (d && (d.vendor || brandInName(d.name))) || '';
+// A food's name without its vendor, since the vendor shows underneath: "McDONALD'S, BIG MAC" -> "Big Mac",
+// "Kirkland Signature Almonds" (vendor Kirkland Signature) -> "Almonds", "Fage – Greek Yogurt" -> "Greek Yogurt".
+function shownName(name, vendor) {
+  const n = String(name || '');
+  const key = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^the/, '');
+  const vk = key(vendor);
+  if (!vk) return n;
+  let out = n.replace(/\s*\(([^)]*)\)\s*$/, (m, b) => key(b) === vk ? '' : m);
+  const dash = out.split(/\s+[–—-]\s+/);
+  if (dash.length > 1 && key(dash[0]) === vk) out = dash.slice(1).join(' – ');
+  const parts = out.split(',').map(x => x.trim()).filter(Boolean);
+  const kept = parts.filter(x => key(x) !== vk);
+  if (kept.length && kept.length < parts.length) out = kept.join(', ');
+  else {
+    const words = out.split(/\s+/);
+    for (let k = 1; k <= Math.min(4, words.length - 1); k++) {
+      if (key(words.slice(0, k).join(' ')) === vk) { out = words.slice(k).join(' ').replace(/^[\s,:–—-]+/, ''); break; }
+    }
+  }
+  // names in capitals (USDA brand foods) read better in normal case once the brand is gone
+  const caps = x => { const l = x.replace(/\([^)]*\)/g, '').replace(/[^A-Za-z]/g, ''); return l.length >= 3 && l.replace(/[^A-Z]/g, '').length / l.length >= 0.75; };
+  const title = x => x.toLowerCase().replace(/(^|[\s\-\/(&])([a-z])/g, (m, a, c) => a + c.toUpperCase());
+  out = out.split(', ').map(x => caps(x) ? title(x) : x).join(', ');
+  return out.trim() || n;
+}
 const vendorHtml = v => v ? `<span class="vendor">${esc(v)}</span>` : '';
 const itemUrl = u => /^https?:\/\//.test(u || '') ? u : `https://fastfoodnutrition.org${u || ''}`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -895,14 +920,14 @@ function updateTable() {
     const vendor = vendorOf(d);
     const tag = d.source && d.source !== 'USDA FoodData Central' && d.source !== vendor && d.source !== 'manual' ? `<span class="src-tag">${d.source === 'Open Food Facts' ? 'scanned' : esc(d.source)}</span>` : '';
     const cls = d.opacity === mid_opacity ? 'dim' : (d.name === highlightFood ? 'sel' : '');
-    return `<tr class="${cls}" data-name="${esc(d.name)}"><td><span class="f-name">${esc(d.name)}${tag}</span>${vendorHtml(vendor && d.section ? `${vendor} · ${d.section}` : vendor)}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
+    return `<tr class="${cls}" data-name="${esc(d.name)}"><td><span class="f-name">${esc(shownName(d.name, vendor))}${tag}</span>${vendorHtml(vendor && d.section ? `${vendor} · ${d.section}` : vendor)}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('');
   const pin = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11A6.5 6.5 0 0 1 18.5 10c0 4.9-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
   const extraRow = d => {
     const v = cellVals(d), x = d.result;
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
     const on = extraFoods.some(e => e.resultId === x.id);
-    return `<tr class="online-row"><td><span class="o-name">${esc(d.name)}</span>
+    return `<tr class="online-row"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}</span>
       ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
       <button class="map-btn${on ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${on ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
@@ -913,7 +938,7 @@ function updateTable() {
   const onBody = onRows.length ? `<tr class="online-sep"><td colspan="5">From restaurant menus</td></tr>` + onRows.map(d => {
     const v = cellVals(d), x = d.result;
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
-    return `<tr class="online-row"><td><span class="o-name">${esc(d.name)}</span>
+    return `<tr class="online-row"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}</span>
       ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
       <button class="map-btn${extraFoods.some(e => e.resultId === x.id) ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${extraFoods.some(e => e.resultId === x.id) ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
@@ -949,7 +974,7 @@ function showTooltip(event, d) {
   const servHdr = d.pwKnown ? `Per serving<br><span style="font-weight:400">(${esc(d.portion)}, ${d.pw.toFixed(1)}g)</span>` : 'Per serving<br><span style="font-weight:400">(weight unknown)</span>';
   const per100 = v => d.pwKnown || !d.servingOnly ? v.toFixed(2) + 'g' : '—';
   tooltip.html(`${TT_CLOSE}<table>
-<tr><td colspan=5><strong>${esc(d.name)}</strong>${vendorOf(d) ? `<br><span class="vendor">${esc(vendorOf(d))}</span>` : ''}</td></tr>
+<tr><td colspan=5><strong>${esc(shownName(d.name, vendorOf(d)))}</strong>${vendorOf(d) ? `<br><span class="vendor">${esc(vendorOf(d))}</span>` : ''}</td></tr>
 <tr><td colspan=5 style="color:#8a8a8e;padding-bottom:6px">${esc(d.category)}${d.source && d.source !== 'USDA FoodData Central' && d.source !== vendorOf(d) ? ' · ' + esc(d.source) : ''}${d.note ? ' · ' + esc(d.note) : ''}${d.barcode ? ' · ' + esc(d.barcode) : ''}${d.createdBy && d.createdBy.name ? ' · added by ' + esc(d.createdBy.name) : ''}</td></tr>
 <tr><th></th><th>Per 100g</th><th>${servHdr}</th><th>% kcal</th><th>% net kcal</th></tr>
 <tr><td><b>Protein</b></td><td>${per100(d.p)}</td><td>${d.p_serving.toFixed(2)}g</td><td>${d.p_percent.toFixed(1)}%</td><td>${d.p_netpercent.toFixed(1)}%</td></tr>
