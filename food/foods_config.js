@@ -183,6 +183,7 @@ function renderAccount() {
   const id = $('accountId');
   if (id) id.innerHTML = u ? `Your account id: <code>${esc(u.uid)}</code>${isAdmin(u) ? ' (admin)' : ''}. Paste it into ADMIN_UIDS (foods_config.js) and firestore.rules to manage every food.` : '';
   if (typeof updateSaveState === 'function') updateSaveState();
+  if (typeof mapReady !== 'undefined' && mapReady) updateTable();
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('.account [data-act]');
@@ -190,8 +191,26 @@ document.addEventListener('click', async e => {
   try { if (b.dataset.act === 'signin') await signIn(); else await signOutNow(); }
   catch (err) { console.error(err); alert(err.message); }
 });
+// ---------- Category changes by an admin ----------
+// Kept in Firebase (one document: overrides/categories, map of food key -> {k: category, by, at}), apart from the food data,
+// so they survive every data refresh. Keys are stable ids: food:<Firebase id>, usda:<USDA id>, off:<barcode>.
+let catOverrides = {};
+let overridesLoaded = null;
+function overridesRef() { return store.fs.doc(store.db, 'artifacts', FIREBASE_CONFIG.appId, 'public', 'data', 'overrides', 'categories'); }
+function loadOverrides() {
+  if (!overridesLoaded) {
+    overridesLoaded = (async () => {
+      await store.ready;
+      const snap = await store.fs.getDoc(overridesRef());
+      catOverrides = snap.exists() ? (snap.data().map || {}) : {};
+    })().catch(err => { console.warn('Category changes not loaded:', err); catOverrides = {}; });
+  }
+  return overridesLoaded;
+}
+const catOf = (key, dflt) => (key && catOverrides[key] && catOverrides[key].k) || dflt;
 async function loadFoods() {
   await store.ready;
+  await loadOverrides();
   const snap = await store.fs.getDocs(store.col);
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
 }
@@ -574,7 +593,9 @@ async function ensureOFF() {
 async function ensureUSDA() {
   if (!usdaFoods) {
     const raw = await loadUSDA();
-    usdaFoods = raw.map(r => enrich({ name: r.n, category: r.k, portion: r.w ? r.s : '100 g', pw: r.w || null, p: r.p, f: r.f, c: r.c,
+    await loadOverrides();
+    usdaFoods = raw.map(r => enrich({ name: r.n, category: catOf('usda:' + r.id, r.k), origCategory: r.k, okey: 'usda:' + r.id,
+      portion: r.w ? r.s : '100 g', pw: r.w || null, p: r.p, f: r.f, c: r.c,
       fbr: r.fb || 0, g: 0, servingOnly: false, source: 'USDA FoodData Central', usdaId: r.id }));
   }
   return usdaFoods;
@@ -624,7 +645,10 @@ function enrich(d) {
 }
 function ensureFoodsLoaded() {
   if (!foodsLoaded) {
-    foodsLoaded = loadFoods().then(rows => { baseFoods = rows.map(enrich); setFoods(); return foods; });
+    foodsLoaded = loadFoods().then(rows => {
+      baseFoods = rows.map(r => enrich({ ...r, okey: 'food:' + r.id, origCategory: r.category, category: catOf('food:' + r.id, r.category) }));
+      setFoods(); return foods;
+    });
     foodsLoaded.catch(() => { foodsLoaded = null; });
   }
   return foodsLoaded;
@@ -838,6 +862,58 @@ function cellVals(d) {
     showNetCarbs ? d.c_netpercent : d.c_percent,
   ];
 }
+// admin only: a small "Category" link on each row that has a stable key
+function recatBtn(okey, name, cat) {
+  if (!okey || !isAdmin(store.user)) return '';
+  const changed = catOverrides[okey] ? ' changed' : '';
+  return `<button class="recat${changed}" type="button" data-okey="${esc(okey)}" data-name="${esc(name)}" title="Change category (admin)">${esc(cat)} ▾</button>`;
+}
+// every loaded copy of a food (map, table, search results) gets the new category
+function applyCategory(okey, cat) {
+  const all = [...baseFoods, ...(usdaFoods || []), ...extraFoods];
+  for (const d of all) if (d.okey === okey) { d.category = cat || d.origCategory; d.color = (CATEGORY_COLORS[d.category] || ['#000'])[0]; }
+  for (const d of onlineFoodCache.values()) if (d.result.okey === okey) {
+    const x = d.result; x.category = cat || x.origCategory;
+    if (x.source === 'USDA FoodData Central' || x.source === 'Open Food Facts') x.srcLabel = x.source === 'USDA FoodData Central' ? `USDA · ${x.category}` : `Open Food Facts · ${x.category}`;
+  }
+}
+let recatKey = null;
+function openRecat(okey, name) {
+  recatKey = okey;
+  const cur = catOverrides[okey] && catOverrides[okey].k;
+  const any = [...baseFoods, ...(usdaFoods || []), ...extraFoods].find(d => d.okey === okey) || [...onlineFoodCache.values()].map(d => d.result).find(x => x.okey === okey);
+  const orig = any ? any.origCategory : '';
+  $('recatTitle').textContent = shownName(name, '') || name;
+  $('recatNote').textContent = cur ? `Changed by ${catOverrides[okey].by || 'an admin'} (original: ${orig || 'unknown'}).` : `Original category: ${orig || 'unknown'}.`;
+  $('recatOptions').innerHTML = CATEGORIES.map(c => `<label class="option"><input type="radio" name="recat" value="${esc(c)}"${(cur || orig) === c ? ' checked' : ''}>
+    <span class="check"></span><span class="option-text"><b>${esc(c)}</b>${c === orig ? ' <span class="recat-orig">original</span>' : ''}</span></label>`).join('');
+  $('recatReset').disabled = !cur;
+  hideTooltip();
+  $('recatSheet').classList.remove('hidden');
+}
+async function saveRecat(cat) {
+  const okey = recatKey, user = store.user;
+  if (!okey || !isAdmin(user)) return;
+  const any = [...baseFoods, ...(usdaFoods || []), ...extraFoods].find(d => d.okey === okey) || [...onlineFoodCache.values()].map(d => d.result).find(x => x.okey === okey);
+  const orig = any ? any.origCategory : null;
+  try {
+    if (!cat || cat === orig) {
+      await store.fs.updateDoc(overridesRef(), new store.fs.FieldPath('map', okey), store.fs.deleteField());
+      delete catOverrides[okey];
+    } else {
+      const entry = { k: cat, by: userName(user), uid: user.uid, at: store.fs.serverTimestamp() };
+      await store.fs.setDoc(overridesRef(), { map: { [okey]: entry } }, { merge: true });
+      catOverrides[okey] = { ...entry, at: new Date().toISOString() };
+    }
+    applyCategory(okey, catOverrides[okey] && catOverrides[okey].k);
+    $('recatSheet').classList.add('hidden');
+    if (mapReady) { renderCategoryButtons(); updateOpacity(); updateGraphics(); }
+  } catch (err) { console.error(err); alert('Could not change the category: ' + err.message); }
+}
+$('recatOptions').addEventListener('change', e => { if (e.target.name === 'recat') saveRecat(e.target.value); });
+$('recatReset').addEventListener('click', () => saveRecat(null));
+$('recatDone').addEventListener('click', () => $('recatSheet').classList.add('hidden'));
+$('recatSheet').addEventListener('click', e => { if (e.target === $('recatSheet')) $('recatSheet').classList.add('hidden'); });
 // Cloudflare search results for the table's search text (null while they load; the table redraws when they arrive)
 let apiSearch = { q: null, rows: null };
 function apiRowsFor(q) {
@@ -868,10 +944,10 @@ function updateTable() {
   // "Basic foods" mode: a search also shows matches from the full USDA list (loaded the first time it's needed)
   // with Cloudflare (FOOD_API_URL): one lookup finds USDA, Open Food Facts and restaurant foods
   const apiRows = foodApi.on && filter.length >= 3 ? apiRowsFor(filter) : null;
-  const usdaOf = r => onlineFood({ id: 'usda:' + r.id, name: r.n, vendor: brandInName(r.n), source: 'USDA FoodData Central', category: r.k,
+  const usdaOf = r => onlineFood({ id: 'usda:' + r.id, okey: 'usda:' + r.id, origCategory: r.k, name: r.n, vendor: brandInName(r.n), source: 'USDA FoodData Central', category: catOf('usda:' + r.id, r.k),
     url: `https://fdc.nal.usda.gov/food-search?query=${encodeURIComponent(r.n)}`, sq: r.w || null, portion: r.w ? r.s : '100 g',
     per100: { p: r.p, f: r.f, c: r.c, fbr: Math.min(r.fb || 0, r.c) } });
-  const offOf = r => onlineFood({ id: 'off:' + r.id, name: r.n, vendor: r.b || '', source: 'Open Food Facts', category: r.k, code: r.id,
+  const offOf = r => onlineFood({ id: 'off:' + r.id, okey: 'off:' + r.id, origCategory: r.k, name: r.n, vendor: r.b || '', source: 'Open Food Facts', category: catOf('off:' + r.id, r.k), code: r.id,
     url: `https://world.openfoodfacts.org/product/${encodeURIComponent(r.id)}`, sq: r.w || null,
     per100: { p: r.p, f: r.f, c: r.c, fbr: r.fb || 0 } });
   let usdaRows = [];
@@ -884,7 +960,7 @@ function updateTable() {
     if (usdaFoods) {
       const words = filter.split(/\s+/).filter(Boolean), have = new Set(rows.map(d => d.name.toLowerCase()));
       usdaRows = usdaFoods.filter(d => words.every(w => d.name.toLowerCase().includes(w)) && !have.has(d.name.toLowerCase()))
-        .slice(0, 80).map(d => onlineFood({ id: 'usda:' + d.usdaId, name: d.name, vendor: brandInName(d.name), source: 'USDA FoodData Central', category: d.category,
+        .slice(0, 80).map(d => onlineFood({ id: 'usda:' + d.usdaId, okey: d.okey, origCategory: d.origCategory, name: d.name, vendor: brandInName(d.name), source: 'USDA FoodData Central', category: d.category,
           url: `https://fdc.nal.usda.gov/food-search?query=${encodeURIComponent(d.name)}`, sq: d.pwKnown ? d.pw : null, portion: d.portion,
           per100: { p: d.p, f: d.f, c: d.c, fbr: d.fbr } }));
     } else ensureUSDA().then(() => { if (mapReady) updateTable(); }, err => console.warn(err));
@@ -920,7 +996,7 @@ function updateTable() {
     const vendor = vendorOf(d);
     const tag = d.source && d.source !== 'USDA FoodData Central' && d.source !== vendor && d.source !== 'manual' ? `<span class="src-tag">${d.source === 'Open Food Facts' ? 'scanned' : esc(d.source)}</span>` : '';
     const cls = d.opacity === mid_opacity ? 'dim' : (d.name === highlightFood ? 'sel' : '');
-    return `<tr class="${cls}" data-name="${esc(d.name)}"><td><span class="f-name">${esc(shownName(d.name, vendor))}${tag}</span>${vendorHtml(vendor && d.section ? `${vendor} · ${d.section}` : vendor)}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
+    return `<tr class="${cls}" data-name="${esc(d.name)}"><td><span class="f-name">${esc(shownName(d.name, vendor))}${tag}</span>${vendorHtml(vendor && d.section ? `${vendor} · ${d.section}` : vendor)}${recatBtn(d.okey, d.name, d.category)}</td><td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   }).join('');
   const pin = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.1-6.5-11A6.5 6.5 0 0 1 18.5 10c0 4.9-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
   const extraRow = d => {
@@ -928,7 +1004,7 @@ function updateTable() {
     const unit = x.servingOnly ? 'per serving' : x.sq ? `serving ${Math.round(x.sq)} g` : 'per 100 g';
     const on = extraFoods.some(e => e.resultId === x.id);
     return `<tr class="online-row"><td><span class="o-name">${esc(shownName(d.name, x.vendor))}</span>
-      ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>
+      ${vendorHtml(x.vendor)}<span class="o-src"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.srcLabel)}</a> · ${unit}</span>${recatBtn(x.okey, x.name, x.category)}
       <button class="map-btn${on ? ' on' : ''}" type="button" data-oid="${esc(x.id)}" aria-label="Show on map" title="Show on map">${pin}${on ? 'On map' : 'Map'}</button></td>
       <td>${v[1].toFixed(dp)}</td><td>${v[2].toFixed(dp)}</td><td>${v[3].toFixed(dp)}</td><td style="color:${colorScale(v[4])};font-weight:600">${v[4].toFixed(1)}</td></tr>`;
   };
@@ -945,6 +1021,7 @@ function updateTable() {
   }).join('') : '';
   container.innerHTML = `<table class="nutrienttable"><thead><tr>${head}</tr></thead><tbody>${body}${capRow}${usdaBody}${offBody}${onBody}</tbody></table>` +
     (rows.length || onRows.length || usdaRows.length || offRows.length ? '' : `<div class="empty">No foods match${filter.length >= 3 ? ' in this list' : ''}.</div>`);
+  container.querySelectorAll('.recat').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openRecat(b.dataset.okey, b.dataset.name); }));
   container.querySelectorAll('.map-btn').forEach(b => b.addEventListener('click', e => {
     e.stopPropagation();
     const d = onlineFoodCache.get(b.dataset.oid); if (d) addResultToMap(d.result);
@@ -1564,7 +1641,7 @@ function addResultToMap(x) {
   if (!d) {
     d = enrich({ name: x.name, category: x.category || 'Search results', portion: x.portion || (x.sq ? '1 serving' : '100 g'), pw: x.sq,
       p: x.per100.p, f: x.per100.f, c: x.per100.c, fbr: Math.min(x.per100.fbr || 0, x.per100.c), g: 0,
-      servingOnly: !!x.servingOnly, source: x.source, vendor: x.vendor || '', resultId: x.id });
+      servingOnly: !!x.servingOnly, source: x.source, vendor: x.vendor || '', resultId: x.id, okey: x.okey, origCategory: x.origCategory });
     extraFoods.push(d);
   }
   highlightFood = d.name;                      // keep the chosen category; the highlighted food always shows

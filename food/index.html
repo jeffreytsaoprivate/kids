@@ -462,6 +462,10 @@ input[type=number] { -moz-appearance: textfield; }
 .mini-gear { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 26px; height: 26px; margin-left: 4px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
 .mini-gear:hover { background: var(--fill); color: var(--accent); }
 .mini-gear svg { width: 15px; height: 15px; }
+.recat { display: inline-block; margin-top: 3px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 100px; background: none; font: inherit; font-size: 11px; color: var(--muted); cursor: pointer; min-height: 0; }
+.recat:hover { color: var(--accent); border-color: var(--accent); }
+.recat.changed { color: var(--accent-press); border-color: var(--accent); background: var(--accent-tint); }
+.recat-orig { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 6px; }
 </style>
 </head>
 <body>
@@ -640,6 +644,20 @@ input[type=number] { -moz-appearance: textfield; }
 
 </div>
 <div id="tooltip"></div>
+
+<!-- ===================== CATEGORY CHANGE (admin) ===================== -->
+<div class="sheet-backdrop hidden" id="recatSheet" role="dialog" aria-modal="true" aria-labelledby="recatTitle">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2 id="recatTitle">Category</h2>
+      <button class="btn" id="recatDone" type="button">Done</button>
+    </div>
+    <p class="sheet-note" id="recatNote"></p>
+    <div class="option-list" id="recatOptions"></div>
+    <p class="sheet-note">Changes are saved in Firebase for everyone and kept when the food data is refreshed.</p>
+    <button class="btn" id="recatReset" type="button">Back to the original category</button>
+  </div>
+</div>
 
 <!-- ===================== SETTINGS ===================== -->
 <div class="sheet-backdrop hidden" id="settingsSheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">

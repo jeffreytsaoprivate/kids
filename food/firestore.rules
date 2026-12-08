@@ -48,5 +48,11 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+
+    // category changes made by the admin (kept across data refreshes); everyone can read them
+    match /artifacts/{appId}/public/data/overrides/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
   }
 }
